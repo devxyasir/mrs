@@ -1,0 +1,24 @@
+[Unit]
+Description=MRS encrypted WebSocket gateway
+After=network.target mysql.service clamav-daemon.service mrs-qpdf.service
+Requires=mysql.service
+
+[Service]
+User=mrs
+Group=mrs
+WorkingDirectory=/srv/mrs
+EnvironmentFile=/etc/mrs/mrs.env
+ExecStart=/usr/bin/php -c /srv/mrs/docs/deploy/php-cli.ini /srv/mrs/app/tools/gateway.php start
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/srv/mrs/storage /srv/mrs/tmp /srv/mrs/quarantine /srv/mrs/logs
+CapabilityBoundingSet=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

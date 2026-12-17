@@ -1,18 +1,45 @@
+# Manpower Records System - shared hosting (Apache/LiteSpeed).
+# Extract the zip contents directly into the folder that will serve
+# the app, e.g. public_html/mrs/ (then open domain/mrs/), or a
+# domain/subdomain root. Rules are relative to this folder, so any
+# subfolder name works. On a VPS the web root points at public/
+# and this file is unused.
+
 Options -Indexes
 DirectoryIndex index.php
+
 RewriteEngine On
-RewriteRule ^\\.well-known/ - [L]
+
+# Allow ACME challenges (SSL issuance) before the dotfile deny below.
+RewriteRule ^\.well-known/ - [L]
+
+# Never serve application code, data, docs or config over HTTP.
 RewriteRule ^(app|storage|tmp|quarantine|backups|logs|docs|frontend)(/|$) - [F,L]
-RewriteRule (^|/)\\. - [F,L]
-RewriteRule \\.(md|sha256|lock|key|env|sql|ya?ml|log|ini|dist|zip|tar|gz|tgz|bz2|xz|7z|rar|bak|old|orig|save|swp)$ - [F,L]
+RewriteRule (^|/)\. - [F,L]
+RewriteRule \.(md|sha256|lock|key|env|sql|ya?ml|log|ini|dist|zip|tar|gz|tgz|bz2|xz|7z|rar|bak|old|orig|save|swp)$ - [F,L]
+RewriteRule ^manifest\.sha256$ - [F,L]
+# public/ is only reachable through the /assets/ mapping below.
 RewriteRule ^public/(?!assets/) - [F,L]
+
+# Static assets (shell CSS/JS/fonts, installer CSS) live in
+# public/assets/ and are referenced relative to the install folder.
 RewriteRule ^assets/(.+)$ public/assets/$1 [L]
-RewriteCond %{REQUEST_URI} !/index\\.php$
-RewriteRule \\.php$ - [F,L]
+
+# Only the root index.php may execute; block any other .php direct hit.
+RewriteCond %{REQUEST_URI} !/index\.php$
+RewriteRule \.php$ - [F,L]
+
+# Everything else (/, install, auth/*, api) goes to the front controller.
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^ index.php [L,QSA]
+
 <IfModule mod_headers.c>
-Header set X-Content-Type-Options "nosniff"
-Header set Referrer-Policy "no-referrer"
+    Header set X-Content-Type-Options "nosniff"
+    Header set Referrer-Policy "no-referrer"
+    # Asset filenames carry a build hash, so they may cache forever;
+    # a new release is a new URL and can never mix with a stale shell.
+    <FilesMatch "\.[0-9a-f]{12}\.(css|js|mjs|woff2)$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
 </IfModule>

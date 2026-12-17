@@ -1,0 +1,14 @@
+[Unit]
+Description=MRS nightly encrypted backup
+After=mysql.service
+
+[Service]
+Type=oneshot
+User=mrs
+Group=mrs
+EnvironmentFile=/etc/mrs/mrs.env
+ExecStart=/srv/mrs/docs/deploy/backup.sh
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/mrs/backups

@@ -1,0 +1,13 @@
+[Unit]
+Description=MRS integrity monitor (audit chain, manifest, disk)
+After=mysql.service
+
+[Service]
+Type=oneshot
+User=mrs
+Group=mrs
+EnvironmentFile=/etc/mrs/mrs.env
+ExecStart=/usr/bin/php /srv/mrs/app/tools/monitor.php
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true

@@ -1,0 +1,19 @@
+[Unit]
+Description=MRS qpdf sidecar (PDF structural check)
+After=network.target
+
+[Service]
+User=mrs-qpdf
+Group=mrs-qpdf
+ExecStart=/usr/bin/php /srv/mrs/app/tools/qpdf-sidecar.php
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=false
+ReadOnlyPaths=/srv/mrs/tmp
+ReadWritePaths=/run/mrs
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

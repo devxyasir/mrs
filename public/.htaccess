@@ -1,0 +1,17 @@
+# Manpower Records System - Apache/LiteSpeed with web root at public/.
+# Static assets are served directly; everything else (/install,
+# /auth/*) goes to the front controller. Nginx deploys use
+# docs/deploy/nginx.conf instead and ignore this file.
+
+Options -Indexes
+DirectoryIndex index.php
+
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ index.php [L,QSA]
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set Referrer-Policy "no-referrer"
+</IfModule>

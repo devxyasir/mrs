@@ -1,0 +1,12 @@
+{
+  "version": "7437b565523d",
+  "css": "app.a72ff0d37dc8.css",
+  "main": "js/main.7437b565523d.js",
+  "chart": "js/vendor/chart.umd.min.aa7281a46b2b.js",
+  "config": "js/config.885f4fc7ac28.js",
+  "fonts": [
+    "fonts/inter-latin-400-normal.woff2",
+    "fonts/inter-latin-600-normal.woff2",
+    "fonts/inter-latin-700-normal.woff2"
+  ]
+}
