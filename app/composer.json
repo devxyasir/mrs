@@ -1,0 +1,22 @@
+{
+    "autoload": {"psr-4": {"Mrs\\\\": "src/"}},
+    "config": {"sort-packages": true},
+    "description": "Manpower Records System v1 (SPEC.md section 1 scope only)",
+    "license": "proprietary",
+    "name": "mrs/manpower-records-system",
+    "require": {
+        "ext-fileinfo": "*",
+        "ext-gd": "*",
+        "ext-intl": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
+        "php": "^8.3",
+        "phpseclib/phpseclib": "^3.0",
+        "workerman/workerman": "^5.0"
+    },
+    "require-dev": {"phpstan/phpstan": "^2.0", "phpunit/phpunit": "^11.0"},
+    "scripts": {"check": "php tools/check-php-files.php", "test": "phpunit --testsuite=unit"},
+    "type": "project",
+    "suggest": {"ext-sodium": "Preferred AEAD; without it OpenSSL AES-256-GCM is used automatically"}
+}
