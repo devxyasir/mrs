@@ -1,0 +1,15 @@
+{
+  "name": "mrs-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {"build": "node build.mjs", "test": "node tests/crypto.test.mjs && node tests/ui-lint.mjs"},
+  "dependencies": {
+    "@alpinejs/csp": "3.17.6",
+    "@fontsource/inter": "5.3.2",
+    "chart.js": "4.6.3",
+    "lucide-static": "1.94.0",
+    "pdfjs-dist": "6.5.438",
+    "tailwindcss": "4.3.5"
+  },
+  "devDependencies": {"@tailwindcss/cli": "^4.3.5"}
+}
