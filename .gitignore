@@ -1,0 +1,16 @@
+/storage/*
+/tmp/*
+/quarantine/*
+/backups/*
+/logs/*
+!/storage/.gitkeep
+!/tmp/.gitkeep
+!/quarantine/.gitkeep
+/vendor/
+node_modules/
+*.key
+.env
+manifest.sha256
+app/config/local.php
+app/config/installed.lock
+app/config/secrets/
