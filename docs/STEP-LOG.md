@@ -702,3 +702,27 @@ Verified: 493 PHP tests 0 failures (24 new PdfUploadTest);
 real Chrome/Word/scanner PDFs uploaded + downloaded byte-exact
 via shared HTTP API on MariaDB E2E; active PDF rejected
 E_UPLOAD_PDF_ACTIVE; JS/UI lint, checker, manifest, build green.
+
+## Step 23 - Whole-UI mobile responsive (2026-12-18)
+Every page responsive small to large (320/360/390/430/768/1024/
+1280/1440 verified, no horizontal page scroll anywhere). Phones
+(<=820px): sidebar becomes a fixed bottom nav (all pages + logout
+reachable, safe-area padding), compact scaling (smaller paddings,
+fonts, stat cards 2-col then 1-col at <=340px), topbar search
+flexes with 16px inputs (no iOS zoom), tables become stacked cards
+with field labels (<=900px; report tables keep contained scroll,
+print unchanged), document/company grids 1-2 col, modals become
+full-width bottom sheets, forms single column, login/installer
+stack, tap targets >=40px, dark/light both work. Tablet keeps the
+sidebar with tighter grids; contained tables get a sticky first
+column at 901-1280px; desktop design unchanged.
+Verified in headless Chromium against the real frontend with
+seeded stub-API data: automated overflow check (scrollWidth <=
+clientWidth, no element past the viewport outside intentional
+scroll containers) passed on dashboard, labour list/detail/form,
+finance list/detail, companies/detail, search, users, audit,
+settings, login and installer at all widths above; screenshots in
+docs/design-preview/mrs-*.png; no console errors. JS crypto + UI
+lint + frontend build green. PHP suite not re-run this step (no
+PHP runtime in the workspace; only PHP change is two data-label
+attributes in the installer requirements table).

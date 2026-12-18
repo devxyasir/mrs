@@ -132,7 +132,8 @@ if ($path === '/install') {
         foreach ($installer->requirements($mode) as $check) {
             $status = $check['ok'] ? 'OK'
                 : (($check['required'] ?? true) ? 'Missing' : 'Warning');
-            echo '<tr><td>' . $esc($check['name']) . '</td><td>'
+            echo '<tr><td data-label="Requirement">' . $esc($check['name'])
+                . '</td><td data-label="Status">'
                 . $status . ' (' . $esc($check['detail']) . ')</td></tr>';
         }
         echo '</table>'

@@ -264,12 +264,15 @@ function table(headers, rows) {
   const tbody = el('tbody');
   for (const row of rows) {
     const tr = el('tr');
-    for (const cell of row) {
+    row.forEach((cell, index) => {
       const td = el('td');
+      // Small screens render each row as a stacked card; the
+      // header becomes the field label via CSS attr(data-label).
+      if (headers[index]) td.dataset.label = headers[index];
       if (cell instanceof Node) td.appendChild(cell);
       else td.textContent = cell === null || cell === undefined ? '—' : String(cell);
       tr.appendChild(td);
-    }
+    });
     tbody.appendChild(tr);
   }
   tbl.appendChild(tbody);
