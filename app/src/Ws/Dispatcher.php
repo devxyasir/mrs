@@ -70,7 +70,12 @@ final class Dispatcher
         if (!$rateLimiter->allow()) {
             return [$respond(false, 'E_RATE'), null];
         }
-        if (!self::withinLimits($request['params'], 1)) {
+        // Database import carries a whole SQL file (max 25 MiB,
+        // enforced again in the handler/service); every other
+        // action keeps the 10,000-char string cap.
+        $maxString = ($request['action'] ?? null)
+            === 'settings.import.sql' ? 26214400 : 10000;
+        if (!self::withinLimits($request['params'], 1, $maxString)) {
             return [$respond(false, 'E_VALIDATION'), null];
         }
 
@@ -110,17 +115,21 @@ final class Dispatcher
     }
 
     /** Params depth <= 5, strings <= 10,000 chars (SPEC 8.7). */
-    private static function withinLimits(mixed $value, int $depth): bool
-    {
+    private static function withinLimits(
+        mixed $value,
+        int $depth,
+        int $maxString = 10000
+    ): bool {
         if ($depth > 5) {
             return false;
         }
         if (is_string($value)) {
-            return strlen($value) <= 10000;
+            return strlen($value) <= $maxString;
         }
         if (is_array($value)) {
             foreach ($value as $item) {
-                if (!self::withinLimits($item, $depth + 1)) {
+                if (!self::withinLimits(
+                    $item, $depth + 1, $maxString)) {
                     return false;
                 }
             }

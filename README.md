@@ -207,11 +207,28 @@ with a Re-upload button (labour/company documents and payment
 proofs); re-upload attaches the new file to the same record,
 preserving owner, type, title and expiry.
 
-Settings (admin only) > Decrypted database export: enter your
-admin password AND the export password to download a decrypted
-SQL file (users without credential material, companies, labour,
-payments, file metadata, audit). The file contains sensitive
-plaintext; password hashes, session secrets, wrapped file keys
-and blind indexes are excluded, and document blobs stay encrypted
-in `storage/`. The export password can be set/changed in Settings
-(admin password, plus current export password when changing).
+Settings (admin only) > Database export: enter your admin
+password AND the export password, then download either:
+- **Decrypted SQL** — full plain readable database (companies,
+  labour, payments with plain amounts, document metadata, users
+  without password hashes, audit log). Sensitive plaintext; keep
+  it private. Password hashes, session secrets, wrapped file
+  keys and blind indexes are excluded.
+- **Encrypted backup SQL** — raw database exactly as stored,
+  restorable only with the SAME `master.key`. Sessions/tokens
+  excluded. Document blobs stay in `storage/` in both cases.
+
+Settings > Import database accepts either file (max 25 MB,
+admin + export password, confirmation required): **Merge** keeps
+current data and skips duplicates; **Replace all data** wipes
+companies/labour/payments/documents first. Decrypted imports are
+re-encrypted with the current master.key (blind indexes rebuilt),
+so a plain export works in any MRS install. Uploaded SQL is
+never executed directly — only whitelisted MRS tables/columns are
+parsed and inserted, in one transaction with rollback. Users
+from a decrypted file start disabled (no password hashes in the
+file); reset their password in Users to enable them. Missing
+document blobs show as Missing file with Re-upload. The export
+password can be set/changed in Settings (admin password, plus
+current export password when changing); it is stored only as a
+secure verifier, never in code.

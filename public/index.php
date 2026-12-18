@@ -367,9 +367,18 @@ try {
             $respond(404, ['ok' => false, 'code' => 'E_NOT_FOUND'], null);
             return;
         }
-        // 64 KiB chunk base64 + JSON overhead fits well inside this.
-        $raw = file_get_contents('php://input', false, null, 0, 262144);
+        // 64 KiB chunk base64 + JSON overhead fits well inside
+        // 256 KiB. Only the admin database import may send more
+        // (SQL file up to 25 MiB + JSON overhead).
+        $raw = file_get_contents(
+            'php://input', false, null, 0, 28311552);
         $body = is_string($raw) ? json_decode($raw, true) : null;
+        if (is_string($raw) && strlen($raw) > 262144
+            && (!is_array($body)
+                || ($body['action'] ?? null) !== 'settings.import.sql')) {
+            $respond(422, ['ok' => false, 'code' => 'E_VALIDATION'], null);
+            return;
+        }
         if (!is_array($body)) {
             $respond(422, ['ok' => false, 'code' => 'E_VALIDATION'], null);
             return;

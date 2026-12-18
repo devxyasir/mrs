@@ -20,13 +20,17 @@ final class SettingsExportSql
                 'max' => 1024],
             'export_password' => ['type' => 'string', 'min' => 1,
                 'max' => 1024],
+            'kind' => ['type' => 'enum',
+                'values' => ['decrypted', 'encrypted'],
+                'optional' => true],
         ])->validate($raw);
+        $kind = $v['kind'] ?? 'decrypted';
         $sql = $ctx->services->export->exportSql(
             $ctx->userId(), $v['admin_password'],
-            $v['export_password'], $ctx->ip
+            $v['export_password'], $ctx->ip, $kind
         );
         return [
-            'filename' => 'mrs-decrypted-export-'
+            'filename' => 'mrs-' . $kind . '-export-'
                 . date('Ymd-His') . '.sql',
             'sql' => $sql,
         ];

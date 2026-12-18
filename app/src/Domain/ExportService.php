@@ -91,36 +91,157 @@ final class ExportService
             null, $ip, 'ok');
     }
 
-    /** Generate the decrypted SQL after both passwords verify. */
-    public function exportSql(
+    /**
+     * Verify BOTH passwords (throttled, audited on failure).
+     * Shared by export and import.
+     */
+    public function verifyBoth(
         int $userId,
         string $adminPassword,
         string $exportPassword,
+        string $action,
         string $ip
-    ): string {
+    ): void {
         $this->assertNotThrottled($userId, $ip);
         if (!$this->adminPasswordOk($userId, $adminPassword)) {
-            $this->fail($userId, $ip, 'settings.export.sql',
-                'E_ADMIN_PASSWORD');
+            $this->fail($userId, $ip, $action, 'E_ADMIN_PASSWORD');
         }
         $hash = $this->storedHash();
         if ($hash === null) {
             throw new DomainException('E_EXPORT_NOT_SET');
         }
         if (!$this->passwords->verifyExport($exportPassword, $hash)) {
-            $this->fail($userId, $ip, 'settings.export.sql',
-                'E_EXPORT_PASSWORD');
+            $this->fail($userId, $ip, $action, 'E_EXPORT_PASSWORD');
         }
-        $sql = $this->buildSql();
         $this->clearFailures($userId, $ip);
+    }
+
+    /**
+     * Generate SQL after both passwords verify.
+     * $kind: 'decrypted' plain readable data, or 'encrypted' raw
+     * current-schema backup restorable only with the same
+     * master.key.
+     */
+    public function exportSql(
+        int $userId,
+        string $adminPassword,
+        string $exportPassword,
+        string $ip,
+        string $kind = 'decrypted'
+    ): string {
+        if (!in_array($kind, ['decrypted', 'encrypted'], true)) {
+            throw new DomainException('E_VALIDATION');
+        }
+        $this->verifyBoth($userId, $adminPassword, $exportPassword,
+            'settings.export.sql', $ip);
+        $sql = $kind === 'encrypted'
+            ? $this->buildEncryptedSql() : $this->buildSql();
         $this->audit->log($userId, 'settings.export.sql', 'database',
             null, $ip, 'ok');
         return $sql;
     }
 
+    /** Raw tables in the encrypted backup: table => columns. */
+    private const RAW_TABLES = [
+        'users' => ['id', 'public_id', 'username', 'pw_hash',
+            'totp_secret_enc', 'recovery_hashes_enc', 'role', 'status',
+            'failed_attempts', 'locked_until', 'totp_last_step',
+            'key_version', 'created_at', 'updated_at'],
+        'company' => ['id', 'public_id', 'name_enc', 'owner_name_enc',
+            'extra_enc', 'key_version', 'created_at', 'updated_at',
+            'archived_at'],
+        'labour' => ['id', 'public_id', 'company_id', 'full_name_enc',
+            'name_full_idx', 'country_enc', 'country_idx',
+            'passport_enc', 'passport_idx', 'eid_enc', 'eid_idx',
+            'site_enc', 'site_idx', 'contact1_enc', 'contact1_idx',
+            'contact2_enc', 'contact2_idx', 'key_version',
+            'created_by', 'created_at', 'updated_at', 'deleted_at'],
+        'labour_name_tokens' => ['labour_id', 'token_idx'],
+        'payments' => ['id', 'public_id', 'labour_id',
+            'amount_fils_enc', 'description_enc', 'paid_on',
+            'proof_file_id', 'status', 'void_reason_enc',
+            'key_version', 'created_by', 'created_at', 'updated_at',
+            'deleted_at'],
+        'files' => ['id', 'public_id', 'owner_type', 'owner_id',
+            'doc_type', 'title_enc', 'mime', 'size_bytes', 'rel_path',
+            'wrapped_dek', 'key_version', 'expires_on', 'created_by',
+            'created_at', 'deleted_at'],
+        'audit_log' => ['id', 'ts', 'actor_id', 'action',
+            'entity_type', 'entity_public_id', 'ip_hash', 'outcome',
+            'prev_hash', 'row_hash'],
+        'audit_chain_head' => ['id', 'last_hash'],
+        'app_settings' => ['setting_key', 'setting_value',
+            'updated_at'],
+    ];
+
+    private const RAW_BINARY = [
+        'public_id', 'totp_secret_enc', 'recovery_hashes_enc',
+        'name_enc', 'owner_name_enc', 'extra_enc', 'full_name_enc',
+        'name_full_idx', 'country_enc', 'country_idx',
+        'passport_enc', 'passport_idx', 'eid_enc', 'eid_idx',
+        'site_enc', 'site_idx', 'contact1_enc', 'contact1_idx',
+        'contact2_enc', 'contact2_idx', 'token_idx',
+        'amount_fils_enc', 'description_enc', 'void_reason_enc',
+        'title_enc', 'wrapped_dek', 'entity_public_id', 'ip_hash',
+        'prev_hash', 'row_hash', 'last_hash',
+    ];
+
+    private function buildEncryptedSql(): string
+    {
+        $out = "-- Manpower Records System encrypted backup\n"
+            . "-- MRS-FORMAT: encrypted-v1\n"
+            . '-- Generated ' . date('Y-m-d H:i:s') . "\n"
+            . "-- Raw current-schema rows, encrypted fields exactly\n"
+            . "-- as stored. Restore via Settings > Import, or into\n"
+            . "-- an empty MRS database. WARNING: this only decrypts\n"
+            . "-- with the SAME master.key as this install; keep that\n"
+            . "-- key backed up separately. Sessions and enrolment\n"
+            . "-- tokens are excluded. Document blobs stay in\n"
+            . "-- storage/ (files.rel_path metadata included).\n"
+            . "SET NAMES utf8mb4;\n\n";
+        foreach (self::RAW_TABLES as $table => $columns) {
+            $defs = [];
+            foreach ($columns as $name) {
+                $defs[] = "  `$name` "
+                    . (in_array($name, self::RAW_BINARY, true)
+                        ? 'BLOB' : 'TEXT') . ' NULL';
+            }
+            $out .= "CREATE TABLE IF NOT EXISTS `$table` (\n"
+                . implode(",\n", $defs) . "\n);\n";
+            try {
+                $stmt = $this->db->prepare(sprintf(
+                    'SELECT `%s` FROM `%s`',
+                    implode('`, `', $columns), $table));
+                $stmt->execute();
+                $rows = $stmt->fetchAll();
+            } catch (\Throwable) {
+                $rows = [];
+            }
+            foreach ($rows as $row) {
+                $values = [];
+                foreach ($columns as $name) {
+                    $value = $row[$name] ?? null;
+                    $values[] = $value === null ? 'NULL'
+                        : (in_array($name, self::RAW_BINARY, true)
+                            ? "X'" . bin2hex((string) $value) . "'"
+                            : self::literal($value));
+                }
+                $out .= "INSERT INTO `$table` (`"
+                    . implode('`, `', $columns) . "`) VALUES ("
+                    . implode(', ', $values) . ");\n";
+            }
+            $out .= "\n";
+        }
+        return $out;
+    }
+
     private function buildSql(): string
     {
         $out = "-- Manpower Records System decrypted export\n"
+            . "-- MRS-FORMAT: decrypted-v1\n"
+            . "-- Full plain readable data. Import it back any time\n"
+            . "-- via Settings > Import database (Replace or Merge);\n"
+            . "-- fields are re-encrypted with the current master.key.\n"
             . '-- Generated ' . date('Y-m-d H:i:s') . "\n"
             . "-- WARNING: sensitive decrypted personal/financial data.\n"
             . "-- Password hashes, session tokens, TOTP/recovery secrets,\n"
@@ -163,6 +284,7 @@ final class ExportService
         $out .= $this->tableSql('payments',
             ['id' => 'BIGINT', 'public_id' => 'VARCHAR(32)',
              'labour_id' => 'BIGINT', 'amount_fils' => 'BIGINT',
+             'amount_aed' => 'VARCHAR(32)',
              'description' => 'TEXT', 'paid_on' => 'DATE',
              'proof_file_id' => 'BIGINT', 'status' => 'VARCHAR(20)',
              'void_reason' => 'TEXT', 'created_by' => 'BIGINT',
@@ -245,6 +367,13 @@ final class ExportService
                         'totp_last_step'], true)) {
                     unset($row[$key]);
                 }
+            }
+            if (isset($row['amount_fils'])
+                && is_numeric($row['amount_fils'])) {
+                $fils = (int) $row['amount_fils'];
+                $row['amount_fils'] = $fils;
+                $row['amount_aed'] = number_format(
+                    $fils / 100, 2, '.', '');
             }
             $rows[] = $row;
         }

@@ -70,6 +70,9 @@ function errorText(error) {
     E_ADMIN_PASSWORD: 'Admin password is incorrect.',
     E_EXPORT_PASSWORD: 'Export password is incorrect.',
     E_EXPORT_NOT_SET: 'Set an export password first, below.',
+    E_IMPORT: 'Import failed. The file was not a valid MRS '
+      + 'export, or it conflicts with existing data. Nothing '
+      + 'was changed.',
     E_CONFLICT: 'This cannot be done yet. The company may still '
       + 'have labour or documents attached.',
     E_DUPLICATE: 'A record like this already exists.',
@@ -3343,17 +3346,22 @@ async function pageSettings(page) {
   const status = await api.request('settings.export.status');
   clear(page);
   page.appendChild(pageHead('Settings',
-    'Admin-only system settings.'));
+    'Admin-only system settings. Database export and import '
+    + 'need both your admin password and the export password.'));
+
+  // ---- Export ----
   const card = el('div', 'card');
-  card.appendChild(cardHead('Decrypted database export',
+  card.appendChild(cardHead('Database export',
     [pill(status.export_password_set
       ? 'Export password set' : 'Export password not set',
       status.export_password_set ? 'sage' : 'warn')]));
-  card.appendChild(el('p', 'error-text',
-    'Warning: the downloaded SQL file contains sensitive '
-    + 'decrypted data (labour, payments, companies, document '
-    + 'metadata). Keep it private. Password hashes and session '
-    + 'secrets are excluded; document files stay in storage.'));
+  card.appendChild(el('p', 'muted',
+    'Decrypted SQL: full plain readable database (companies, '
+    + 'labour, payments with amounts, document metadata, users '
+    + 'without password hashes, audit log). Keep it private. '
+    + 'Encrypted backup SQL: raw database as stored, restorable '
+    + 'only with the same master.key. Document files stay in '
+    + 'storage in both cases.'));
   const adminPw = textInput('', 'password');
   adminPw.autocomplete = 'current-password';
   const exportPw = textInput('', 'password');
@@ -3362,53 +3370,148 @@ async function pageSettings(page) {
   grid.appendChild(field('Your admin password', adminPw));
   grid.appendChild(field('Export / decrypt password', exportPw));
   card.appendChild(grid);
-  const downloadBtn = button('Decrypt and download SQL',
-    'btn btn-primary', async () => {
-      downloadBtn.disabled = true;
-      try {
-        const data = await api.request('settings.export.sql', {
-          admin_password: adminPw.value,
-          export_password: exportPw.value,
-        });
-        const blob = new Blob([data.sql],
-          { type: 'application/sql' });
-        const url = URL.createObjectURL(blob);
-        const a = el('a');
-        a.href = url;
-        a.download = data.filename || 'mrs-decrypted-export.sql';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        adminPw.value = '';
-        exportPw.value = '';
-        toast('Decrypted SQL downloaded. Keep it private.');
-      } catch (error) {
-        toast(errorText(error));
-      } finally {
-        downloadBtn.disabled = false;
-      }
-    });
-  card.appendChild(downloadBtn);
+  const download = async (kind, btn) => {
+    btn.disabled = true;
+    try {
+      const data = await api.request('settings.export.sql', {
+        admin_password: adminPw.value,
+        export_password: exportPw.value,
+        kind,
+      });
+      const blob = new Blob([data.sql],
+        { type: 'application/sql' });
+      const url = URL.createObjectURL(blob);
+      const a = el('a');
+      a.href = url;
+      a.download = data.filename || ('mrs-' + kind + '-export.sql');
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      adminPw.value = '';
+      exportPw.value = '';
+      toast(kind === 'decrypted'
+        ? 'Decrypted SQL downloaded. Keep it private.'
+        : 'Encrypted backup downloaded. It needs the same '
+          + 'master.key to restore.');
+    } catch (error) {
+      toast(errorText(error));
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  const row = el('div', 'toolbar');
+  const decBtn = button('Download decrypted SQL',
+    'btn btn-primary', () => download('decrypted', decBtn));
+  const encBtn = button('Download encrypted backup SQL', 'btn',
+    () => download('encrypted', encBtn));
+  row.appendChild(decBtn);
+  row.appendChild(encBtn);
+  card.appendChild(row);
   page.appendChild(card);
 
+  // ---- Import ----
+  const imp = el('div', 'card');
+  imp.appendChild(cardHead('Import database'));
+  imp.appendChild(el('p', 'muted',
+    'Import a decrypted or encrypted MRS SQL export. Replace '
+    + 'all data wipes current companies, labour, payments and '
+    + 'documents first. Merge keeps current data and skips '
+    + 'duplicates. Decrypted data is re-encrypted with the '
+    + 'current master.key; encrypted backups only decrypt with '
+    + 'their original master.key. Imported users from a '
+    + 'decrypted file start disabled until you reset their '
+    + 'password. Document files are not in the SQL: missing '
+    + 'ones show as Missing file with Re-upload.'));
+  const impAdmin = textInput('', 'password');
+  impAdmin.autocomplete = 'current-password';
+  const impExport = textInput('', 'password');
+  impExport.autocomplete = 'current-password';
+  const mode = selectInput([
+    ['merge', 'Merge (keep current, skip duplicates)'],
+    ['replace', 'Replace all data'],
+  ], 'merge');
+  const file = el('input', 'input');
+  file.type = 'file';
+  file.accept = '.sql,text/plain';
+  const grid2 = el('div', 'form-grid');
+  grid2.appendChild(field('Your admin password', impAdmin));
+  grid2.appendChild(field('Export / decrypt password', impExport));
+  grid2.appendChild(field('Import mode', mode));
+  grid2.appendChild(field('SQL file (max 25 MB)', file));
+  imp.appendChild(grid2);
+  const confirmWrap = el('label', 'field');
+  const confirmBox = el('input');
+  confirmBox.type = 'checkbox';
+  confirmWrap.appendChild(confirmBox);
+  confirmWrap.appendChild(el('span', null,
+    ' I understand this changes the database'
+    + ' (Replace deletes current data first).'));
+  imp.appendChild(confirmWrap);
+  const report = el('div');
+  const impBtn = button('Import SQL', 'btn btn-primary', async () => {
+    if (!file.files.length) {
+      toast('Choose the SQL file first.');
+      return;
+    }
+    if (!confirmBox.checked) {
+      toast('Tick the confirmation first.');
+      return;
+    }
+    impBtn.disabled = true;
+    try {
+      const sql = await file.files[0].text();
+      const data = await api.request('settings.import.sql', {
+        admin_password: impAdmin.value,
+        export_password: impExport.value,
+        sql,
+        mode: mode.value,
+        confirm: true,
+      });
+      impAdmin.value = '';
+      impExport.value = '';
+      clear(report);
+      report.appendChild(el('p', 'muted',
+        'Import complete (' + data.format + ', ' + data.mode
+        + '): ' + (data.companies || 0) + ' companies, '
+        + (data.labour || 0) + ' labour, '
+        + (data.payments || 0) + ' payments, '
+        + (data.files || 0) + ' documents, '
+        + (data.skipped_duplicates || 0)
+        + ' duplicates skipped, '
+        + (data.missing_files || 0) + ' missing document files.'));
+      toast('Database import complete.');
+    } catch (error) {
+      toast(errorText(error));
+    } finally {
+      impBtn.disabled = false;
+    }
+  });
+  imp.appendChild(impBtn);
+  imp.appendChild(report);
+  page.appendChild(imp);
+
+  // ---- Export password ----
   const change = el('div', 'card');
   change.appendChild(cardHead(status.export_password_set
     ? 'Change export password' : 'Set export password'));
+  change.appendChild(el('p', 'muted',
+    'Set this to your own word. It is stored only as a secure '
+    + 'verifier, never in the code.'));
   const adminPw2 = textInput('', 'password');
   adminPw2.autocomplete = 'current-password';
   const currentPw = textInput('', 'password');
   currentPw.autocomplete = 'current-password';
   const newPw = textInput('', 'password');
   newPw.autocomplete = 'new-password';
-  const grid2 = el('div', 'form-grid');
-  grid2.appendChild(field('Your admin password', adminPw2));
+  const grid3 = el('div', 'form-grid');
+  grid3.appendChild(field('Your admin password', adminPw2));
   if (status.export_password_set) {
-    grid2.appendChild(field('Current export password', currentPw));
+    grid3.appendChild(field('Current export password', currentPw));
   }
-  grid2.appendChild(field(
+  grid3.appendChild(field(
     'New export password (min 8 characters)', newPw));
-  change.appendChild(grid2);
+  change.appendChild(grid3);
   change.appendChild(button('Save export password',
     'btn btn-primary', async () => {
       try {

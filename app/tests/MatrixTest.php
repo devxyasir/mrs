@@ -44,6 +44,7 @@ $expected = [
     'settings.export.status' => ['admin'],
     'settings.export.password' => ['admin'],
     'settings.export.sql' => ['admin'],
+    'settings.import.sql' => ['admin'],
 ];
 $matrixOk = true;
 foreach ($expected as $action => $roles) {

@@ -660,3 +660,22 @@ document blobs stay in storage, metadata only.
 Verified: 443 PHP tests 0 failures (recovery, missing-file,
 export suites included); JS crypto + UI lint green; frontend
 build green (version 4f517e5b7088).
+
+## Step 21 - Database export/import (2026-12-18)
+Settings export now offers decrypted SQL (full plain data,
+amount_aed column, MRS-FORMAT marker) and encrypted backup SQL
+(raw schema rows, binary as X'hex', sessions/tokens excluded,
+master.key warning). New Settings import (admin + export
+password, confirm, 25 MiB cap, strict whitelist parser - uploaded
+SQL never executed, one transaction/rollback): decrypted import
+re-encrypts with current master.key, rebuilds blind indexes/name
+tokens, Replace or Merge (duplicates skipped by public_id/
+passport/company name), users created disabled with unusable
+passwords, file metadata restored with Missing file/Re-upload;
+encrypted import restores raw rows, audit chain + export-password
+verifier on Replace, current admin/session always preserved.
+HTTP API body cap raised only for settings.import.sql.
+Verified: 469 PHP tests 0 failures (24 new ImportTest round-trips:
+decrypted replace/merge, encrypted replace, wrong passwords,
+malicious SQL rejected, search/totals after import); JS crypto +
+UI lint green; checker OK; frontend build green.

@@ -85,7 +85,11 @@ final class AppFactory
                 $db, $fields, $audit, $company,
                 (string) $config['storage_dir']
             ),
-            new ExportService($db, $fields, $passwords, $audit)
+            $export = new ExportService($db, $fields, $passwords, $audit),
+            new ImportService(
+                $db, $kms, $fields, $index, $passwords, $audit,
+                $export, (string) $config['storage_dir']
+            )
         );
         $dispatcher = new Dispatcher();
         foreach ([
@@ -126,6 +130,7 @@ final class AppFactory
             new \Mrs\Handlers\SettingsExportStatus(),
             new \Mrs\Handlers\SettingsExportPassword(),
             new \Mrs\Handlers\SettingsExportSql(),
+            new \Mrs\Handlers\SettingsImportSql(),
         ] as $handler) {
             $dispatcher->register($handler::ACTION, [$handler, 'handle']);
         }
