@@ -726,3 +726,34 @@ docs/design-preview/mrs-*.png; no console errors. JS crypto + UI
 lint + frontend build green. PHP suite not re-run this step (no
 PHP runtime in the workspace; only PHP change is two data-label
 attributes in the installer requirements table).
+
+## Step 24 - Button loading, in-site PDF viewer, UI stability (2026-12-18)
+Central guardClick wraps every button (button/icon/primary/add-tile/
+nav/logout/upload submits): first click disables the button, shows
+a spinner on the button itself after 120ms (no flicker on instant
+actions), pins width, blocks repeat clicks + Enter resubmits,
+disables sibling primary/danger actions in the same modal/form,
+restores on settle; uploads show % progress on the button. API
+layer de-dupes identical in-flight read actions; login de-duped.
+Document View now opens an in-site viewer modal immediately
+(loading state), PDF.js renders fit-to-width pages inside it with
+zoom in/out, Prev/Next + scroll page indicator, watermark and
+Download copy; images preview in-site too; worker/task cleaned up
+on close. UI audit fixes: shell (sidebar/topbar) built once per
+sign-in instead of rebuilt per navigation (flicker, lost search
+text); render/search/filter/document loaders sequenced so stale
+responses cannot overwrite newer ones; search auto-runs from the
+topbar term and Enter submits; charts destroyed when their canvas
+leaves the page; toasts de-duped and capped at 3; modal locks body
+scroll and cannot be backdrop/Escape-dismissed mid-action; idle
+lock listeners registered once; theme applied by a blocking
+theme-init script before first paint (no light/dark flash);
+attention rows keyboard-operable; error page has Try again.
+Verified in headless Chromium with seeded stub API: 10 rapid
+clicks on Sign in = 1 login call, 10 rapid clicks on Record
+payment = 1 payment.create call with spinner visible mid-flight;
+3-page PDF rendered in-site (3 canvases), zoom 125%, Next to
+page 2, overflow checks pass at 320/390 on all pages, no console
+errors. 493 PHP tests, JS crypto + UI lint, checker, manifest,
+frontend build green. Screenshots: button-loading.png,
+pdf-viewer-desktop.png, pdf-viewer-390.png.

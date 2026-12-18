@@ -55,9 +55,84 @@ function clear(node) {
 }
 function toast(message) {
   const region = document.getElementById('toasts');
+  if (!region) return;
+  // De-dupe: the same message twice in a row (double action,
+  // retry) shows once; cap the stack so toasts never cover the UI.
+  for (const existing of region.children) {
+    if (existing.textContent === message) return;
+  }
+  while (region.children.length >= 3) {
+    region.removeChild(region.firstChild);
+  }
   const item = el('div', 'toast', message);
+  item.setAttribute('role', 'status');
   region.appendChild(item);
   setTimeout(() => item.remove(), 5000);
+}
+
+// ---------------- Button loading / anti-multi-click ----------------
+// Every clickable control is wired through guardClick: the first
+// click disables the button, shows a spinner on the button itself
+// (after a short delay, so instant actions do not flicker), blocks
+// repeat clicks and Enter-key resubmits, and restores the button
+// when the handler settles. Width is pinned while busy so the
+// layout does not jump.
+function setButtonProgress(btn, fraction) {
+  if (!btn || !btn._busy) return;
+  const label = btn.querySelector('.btn-progress-label');
+  if (label) {
+    label.textContent = ' ' + Math.round(fraction * 100) + '%';
+  }
+}
+function guardClick(btn, handler) {
+  if (!btn || !handler) return btn;
+  btn.addEventListener('click', async (event) => {
+    if (btn._busy || btn.disabled) return;
+    btn._busy = true;
+    const wasDisabled = btn.disabled;
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.classList.add('is-loading');
+    if (btn.offsetWidth) btn.style.minWidth = btn.offsetWidth + 'px';
+    // Disable sibling primary/danger actions in the same modal or
+    // form so e.g. Save + Delete cannot race each other. Close /
+    // Cancel stay usable unless the handler disables them itself.
+    const scope = btn.closest('.modal, form');
+    const siblings = scope
+      ? [...scope.querySelectorAll(
+        'button.btn-primary, button.btn-danger')]
+        .filter((node) => node !== btn && !node.disabled)
+      : [];
+    for (const node of siblings) node.disabled = true;
+    const spinner = el('span', 'btn-spinner');
+    spinner.setAttribute('aria-hidden', 'true');
+    const progressLabel = el('span', 'btn-progress-label');
+    const showTimer = setTimeout(() => {
+      if (!btn._busy) return;
+      btn.prepend(spinner);
+      btn.appendChild(progressLabel);
+    }, 120);
+    try {
+      await handler(event);
+    } catch (error) {
+      // Handlers normally toast their own errors; never let an
+      // unhandled rejection leave the button stuck or silent.
+      toast(errorText(error));
+    } finally {
+      clearTimeout(showTimer);
+      spinner.remove();
+      progressLabel.remove();
+      btn._busy = false;
+      btn.disabled = wasDisabled;
+      btn.removeAttribute('aria-busy');
+      btn.classList.remove('is-loading');
+      btn.style.minWidth = '';
+      for (const node of siblings) {
+        if (node.isConnected) node.disabled = false;
+      }
+    }
+  });
+  return btn;
 }
 function errorText(error) {
   const map = {
@@ -136,8 +211,7 @@ function selectInput(options, value) {
 function button(label, className, onClick) {
   const btn = el('button', className || 'btn', label);
   btn.type = 'button';
-  btn.addEventListener('click', onClick);
-  return btn;
+  return guardClick(btn, onClick);
 }
 function initials(name) {
   return String(name || '?').trim().split(/\s+/).slice(0, 2)
@@ -182,6 +256,10 @@ const ICON_PATHS = {
   idCard: 'M3 5h18v14H3zM8 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5.5 17a3.5 3.5 0 0 1 5 0M14 9h4M14 13h4',
   upload: 'M12 16V4M6 10l6-6 6 6M4 20h16',
   printer: 'M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z',
+  minus: 'M5 12h14',
+  chevLeft: 'M15 18l-6-6 6-6',
+  chevRight: 'M9 18l6-6-6-6',
+  download: 'M12 4v12M6 10l6 6 6-6M4 20h16',
 };
 function icon(name) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -222,8 +300,7 @@ function iconButton(label, iconName, className, onClick) {
   btn.type = 'button';
   btn.appendChild(icon(iconName));
   btn.appendChild(el('span', null, label));
-  btn.addEventListener('click', onClick);
-  return btn;
+  return guardClick(btn, onClick);
 }
 function companyPill(name) {
   const node = el('span', 'badge badge-company');
@@ -311,12 +388,18 @@ function modal(title, bodyNode, options = {}) {
   backdrop._onClose = opts.onClose || null;
   backdrop._previouslyFocused = previouslyFocused;
   backdrop.addEventListener('click', (event) => {
-    if (event.target === backdrop) closeModal(backdrop);
+    // Do not dismiss mid-action (upload/save in flight).
+    if (event.target === backdrop
+      && !backdrop.querySelector('button.is-loading')) {
+      closeModal(backdrop);
+    }
   });
   backdrop._keydown = (event) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      closeModal(backdrop);
+      if (!backdrop.querySelector('button.is-loading')) {
+        closeModal(backdrop);
+      }
     } else if (event.key === 'Tab') {
       const focusable = [...box.querySelectorAll(
         'button, input, select, textarea, a[href], [tabindex]')]
@@ -334,6 +417,7 @@ function modal(title, bodyNode, options = {}) {
     }
   };
   document.addEventListener('keydown', backdrop._keydown);
+  document.body.classList.add('modal-open');
   document.body.appendChild(backdrop);
   const firstField = bodyNode.querySelector(
     'input, select, textarea, button:not([disabled])');
@@ -344,6 +428,9 @@ function closeModal(backdrop) {
   if (!backdrop || !backdrop.isConnected) return;
   document.removeEventListener('keydown', backdrop._keydown);
   backdrop.remove();
+  if (!document.querySelector('.modal-backdrop')) {
+    document.body.classList.remove('modal-open');
+  }
   if (backdrop._previouslyFocused
     && backdrop._previouslyFocused.isConnected) {
     backdrop._previouslyFocused.focus();
@@ -354,14 +441,8 @@ function confirmModal(title, message, confirmLabel, onConfirm) {
   const body = el('div');
   body.appendChild(el('p', null, message));
   const confirm = button(confirmLabel, 'btn btn-danger', async () => {
-    confirm.disabled = true;
-    try {
-      await onConfirm();
-      closeModal(backdrop);
-    } catch (error) {
-      toast(errorText(error));
-      confirm.disabled = false;
-    }
+    await onConfirm();
+    closeModal(backdrop);
   });
   body.appendChild(confirm);
   const backdrop = modal(title, body);
@@ -385,7 +466,6 @@ function reauthModal() {
     body.appendChild(field('Password', password));
     let settled = false;
     const submit = button('Confirm', 'btn btn-primary', async () => {
-      submit.disabled = true;
       try {
         await api.request('auth.reauth', { password: password.value });
         settled = true;
@@ -393,8 +473,10 @@ function reauthModal() {
         resolve();
       } catch (error) {
         toast(errorText(error));
-        submit.disabled = false;
       }
+    });
+    password.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') submit.click();
     });
     body.appendChild(submit);
     const backdrop = modal('Confirm it is you', body, {
@@ -403,11 +485,16 @@ function reauthModal() {
   });
 }
 
+let renderSeq = 0;
 function navigate(next, param = null) {
+  const paramStr = param === null ? null : String(param);
+  if (next === route && paramStr === routeParam && shellState) {
+    return Promise.resolve(); // already here: no re-render flicker
+  }
   route = next;
-  routeParam = param === null ? null : String(param);
+  routeParam = paramStr;
   location.hash = '#/' + next + (param ? '/' + param : '');
-  render();
+  return render();
 }
 
 // ---------------- Companies (shared) ----------------
@@ -492,9 +579,29 @@ const ROUTE_TITLES = {
   users: 'Users', audit: 'Audit log', settings: 'Settings',
 };
 
+// The shell (sidebar + topbar) is built once per sign-in and kept
+// across navigations; only the page node swaps. Rebuilding it on
+// every route change caused visible flicker, lost the topbar
+// search text and reset scroll/focus.
+let shellState = null;
 function shell(pageNode) {
-  clear(app);
   const me = api.user();
+  if (shellState && shellState.username === me.username
+    && shellState.layout.isConnected) {
+    shellState.pageNode.replaceWith(pageNode);
+    shellState.pageNode = pageNode;
+    for (const [name, btn] of shellState.navBtns) {
+      const active = route === name
+        || (name === 'finance' && route === 'finance-detail')
+        || (name === 'companies' && route === 'company-detail')
+        || (name === 'labour' && route.startsWith('labour-'));
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    }
+    window.scrollTo(0, 0);
+    return;
+  }
+  clear(app);
   const layout = el('div', 'layout');
   const sidebar = el('nav', 'sidebar');
   sidebar.setAttribute('aria-label', 'Main');
@@ -518,6 +625,7 @@ function shell(pageNode) {
   sidebar.appendChild(profile);
 
   const navRow = el('div', 'nav-row');
+  const navBtns = new Map();
   for (const [groupLabel, items] of NAV_GROUPS) {
     const visible = items.filter(([, , , roles]) => roles.includes(me.role));
     if (!visible.length) continue;
@@ -527,7 +635,8 @@ function shell(pageNode) {
       btn.type = 'button';
       btn.appendChild(icon(iconName));
       btn.appendChild(el('span', null, label));
-      btn.addEventListener('click', () => navigate(name));
+      guardClick(btn, () => navigate(name));
+      navBtns.set(name, btn);
       if (route === name
         || (name === 'finance' && route === 'finance-detail')
         || (name === 'companies' && route === 'company-detail')
@@ -549,8 +658,9 @@ function shell(pageNode) {
   logout.type = 'button';
   logout.appendChild(icon('logout'));
   logout.appendChild(el('span', null, 'Log out'));
-  logout.addEventListener('click', async () => {
+  guardClick(logout, async () => {
     await api.logout();
+    shellState = null;
     renderLogin();
   });
   foot.appendChild(logout);
@@ -601,7 +711,7 @@ function shell(pageNode) {
   bell.setAttribute('aria-label', 'Expiring and missing documents are on the dashboard');
   bell.appendChild(icon('bell'));
   bell.appendChild(el('span', 'dot'));
-  bell.addEventListener('click', () => navigate('dashboard'));
+  guardClick(bell, () => navigate('dashboard'));
   actions.appendChild(bell);
   const topUser = el('div', 'topbar-user');
   const topWho = el('span', 'who');
@@ -616,6 +726,9 @@ function shell(pageNode) {
   layout.appendChild(sidebar);
   layout.appendChild(main);
   app.appendChild(layout);
+  shellState = {
+    layout, main, pageNode, navBtns, username: me.username,
+  };
 }
 
 function loading(page) {
@@ -635,6 +748,7 @@ function emptyState(page, message) {
 
 // ---------------- Login ----------------
 function renderLogin() {
+  shellState = null;
   clear(app);
   const wrap = el('div', 'login-wrap');
   const split = el('div', 'login-split');
@@ -683,21 +797,21 @@ function renderLogin() {
   const error = el('p', 'error-text');
   panel.appendChild(error);
   const submit = button('Sign in', 'btn btn-primary', async () => {
-    submit.disabled = true;
     error.textContent = '';
     try {
       await api.login(username.value, password.value);
       startIdleLock();
-      navigate('dashboard');
+      await navigate('dashboard');
     } catch (err) {
       error.textContent = err.message === 'E_AUTH'
         ? 'Invalid username or password.' : errorText(err);
-      submit.disabled = false;
     }
   });
-  password.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') submit.click();
-  });
+  for (const input of [username, password]) {
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') submit.click();
+    });
+  }
   panel.appendChild(submit);
   split.appendChild(side);
   split.appendChild(panel);
@@ -706,10 +820,14 @@ function renderLogin() {
   username.focus();
 }
 
+let idleLockStarted = false;
 function startIdleLock() {
+  if (idleLockStarted) return;
+  idleLockStarted = true;
   const reset = () => {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(async () => {
+      if (!api.user()) return;
       await api.logout();
       toast('Locked after 10 minutes idle. Sign in again.');
       renderLogin();
@@ -746,6 +864,9 @@ function chartCard(title, canvasLabel) {
 }
 function makeChart(canvas, config) {
   if (!window.Chart) return;
+  for (const entry of liveCharts) {
+    if (!entry.canvas.isConnected) entry.chart.destroy();
+  }
   liveCharts = liveCharts.filter((entry) => entry.canvas.isConnected);
   liveCharts.push({
     canvas, config, chart: new window.Chart(canvas, config),
@@ -839,11 +960,8 @@ async function pageDashboard(page) {
     ? companyById(companyFilter) : null;
   const headActions = [companyFilterSelect(() => render())];
   if (['admin', 'manager'].includes(api.user().role)) {
-    const addBtn = el('button', 'btn btn-primary');
-    addBtn.type = 'button';
-    addBtn.appendChild(icon('plus'));
-    addBtn.appendChild(el('span', null, 'Add labour'));
-    addBtn.addEventListener('click', () => navigate('labour-form'));
+    const addBtn = primaryIconButton('Add labour', 'plus',
+      () => navigate('labour-form'));
     headActions.push(addBtn);
   }
   page.appendChild(pageHead(
@@ -1023,9 +1141,9 @@ async function pageDashboard(page) {
         (company.total_paid_aed ?? '0.00') + ' AED'));
       total.appendChild(el('span', null, 'total paid'));
       card.appendChild(total);
-      card.addEventListener('click', () => {
+      guardClick(card, () => {
         companyFilter = isActive ? '' : String(company.id);
-        render();
+        return render();
       });
       breakdownGrid.appendChild(card);
     }
@@ -1076,7 +1194,15 @@ async function pageDashboard(page) {
     if (value !== null) row.appendChild(el('span', 'req-value', value));
     if (onClick) {
       row.style.cursor = 'pointer';
-      row.addEventListener('click', onClick);
+      row.setAttribute('role', 'button');
+      row.tabIndex = 0;
+      guardClick(row, onClick);
+      row.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          row.click();
+        }
+      });
     }
     return row;
   };
@@ -1229,8 +1355,7 @@ function primaryIconButton(label, iconName, onClick) {
   btn.type = 'button';
   btn.appendChild(icon(iconName));
   btn.appendChild(el('span', null, label));
-  btn.addEventListener('click', onClick);
-  return btn;
+  return guardClick(btn, onClick);
 }
 // Add-payment popup usable from Finance head, finance rows, labour
 // rows and labour detail. Labour picker is searchable (payment.finance
@@ -1375,7 +1500,8 @@ function addPaymentModal({ labourId = null, labourName = '', onDone } = {}) {
         if (!uploadedProof || uploadedProof.file !== file
           || uploadedProof.title !== title) {
           const uploaded = await api.uploadFile(
-            'staged', null, 'payment_proof', file, title);
+            'staged', null, 'payment_proof', file, title, null,
+            (fraction) => setButtonProgress(submit, fraction));
           uploadedProof = { file, title, id: uploaded.id };
         }
         proofFileId = uploadedProof.id;
@@ -1499,11 +1625,8 @@ async function pageLabour(page) {
   await loadCompanies();
   const labourActions = [];
   if (['admin', 'manager'].includes(api.user().role)) {
-    const addBtn = el('button', 'btn btn-primary');
-    addBtn.type = 'button';
-    addBtn.appendChild(icon('plus'));
-    addBtn.appendChild(el('span', null, 'Add labour'));
-    addBtn.addEventListener('click', () => navigate('labour-form'));
+    const addBtn = primaryIconButton('Add labour', 'plus',
+      () => navigate('labour-form'));
     labourActions.push(addBtn);
   }
   labourActions.push(printButton('Print labour list', () =>
@@ -1535,12 +1658,15 @@ async function pageLabour(page) {
   toolbar.appendChild(countryWrap);
   toolbar.appendChild(siteWrap);
   const results = el('div');
+  let loadSeq = 0;
   const load = async (pageNo = 1) => {
+    const seq = ++loadSeq;
     loading(results);
     const params = addCompanyFilter({ page: pageNo });
     if (country.value.trim()) params.country = country.value.trim().toUpperCase();
     if (site.value.trim()) params.site = site.value.trim();
     const data = await api.request('labour.list', params);
+    if (seq !== loadSeq) return; // a newer filter/search won
     clear(results);
     if (!data.items.length) {
       results.appendChild(el('p', 'muted', 'No labour records found.'));
@@ -1677,54 +1803,165 @@ async function pageLabourForm(page, existingId = null) {
   page.appendChild(card);
 }
 
+// In-site document viewer: the modal opens immediately with a
+// loading state, then the PDF (PDF.js, scripting disabled) or
+// image renders inside it on the same page - fit-to-width pages,
+// zoom in/out, page navigation, watermark and a download copy.
+// Works the same on phone and desktop; nothing opens externally.
 async function viewFile(file) {
-  const { metadata, blob } = await api.downloadFile(file.id);
-  const url = URL.createObjectURL(blob);
-  blobUrls.push(url);
-  const body = el('div');
+  const body = el('div', 'viewer');
+  const toolbar = el('div', 'viewer-toolbar');
+  const stage = el('div', 'viewer-stage');
+  const status = el('p', 'viewer-status', 'Loading document…');
+  stage.appendChild(status);
+  body.appendChild(toolbar);
+  body.appendChild(stage);
   body.appendChild(el('p', 'watermark',
     api.user().username + ' · ' + new Date().toLocaleString()));
-  if (metadata.mime.startsWith('image/')) {
-    const img = el('img', 'viewer-img');
-    img.src = url;
-    img.alt = metadata.title;
-    body.appendChild(img);
-  } else if (metadata.mime === 'application/pdf') {
-    const container = el('div');
-    body.appendChild(container);
-    try {
-      const pdfjs = await import('./vendor/pdf.mjs');
-      pdfjs.GlobalWorkerOptions.workerSrc =
-        new URL('./vendor/pdf.worker.mjs', import.meta.url).href;
-      const doc = await pdfjs.getDocument({
-        data: await blob.arrayBuffer(),
-        enableScripting: false,
-        isEvalSupported: false,
-      }).promise;
-      for (let pageNo = 1; pageNo <= doc.numPages; pageNo++) {
-        const pdfPage = await doc.getPage(pageNo);
-        const viewport = pdfPage.getViewport({ scale: 1.4 });
+  body.appendChild(el('p', 'muted viewer-note',
+    'Downloaded copies are not encrypted. Keep them safe.'));
+  let pdfDoc = null;
+  let pdfTask = null;
+  let objectUrl = null;
+  const backdrop = modal(file.title || 'Document', body, {
+    wide: true,
+    hideFooter: true,
+    onClose: () => {
+      if (pdfTask) pdfTask.destroy().catch(() => {});
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    },
+  });
+  backdrop.querySelector('.modal').classList.add('modal-viewer');
+  try {
+    const { metadata, blob } = await api.downloadFile(file.id);
+    if (!backdrop.isConnected) return;
+    objectUrl = URL.createObjectURL(blob);
+    const download = el('a', 'btn btn-sm viewer-download');
+    download.href = objectUrl;
+    download.download = metadata.title || 'document';
+    download.appendChild(icon('download'));
+    download.appendChild(el('span', null, 'Download copy'));
+    if (metadata.mime.startsWith('image/')) {
+      toolbar.appendChild(download);
+      clear(stage);
+      const img = el('img', 'viewer-img');
+      img.src = objectUrl;
+      img.alt = metadata.title;
+      stage.appendChild(img);
+      return;
+    }
+    if (metadata.mime !== 'application/pdf') {
+      toolbar.appendChild(download);
+      status.textContent = 'Preview is not available for this '
+        + 'file type. Use Download copy.';
+      return;
+    }
+    const pdfjs = await import('./vendor/pdf.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc =
+      new URL('./vendor/pdf.worker.mjs', import.meta.url).href;
+    pdfTask = pdfjs.getDocument({
+      data: await blob.arrayBuffer(),
+      enableScripting: false,
+      isEvalSupported: false,
+    });
+    pdfDoc = await pdfTask.promise;
+    if (!backdrop.isConnected) return;
+    let zoom = 1;
+    let currentPage = 1;
+    let renderToken = 0;
+    const pageLabel = el('span', 'viewer-page-label',
+      'Page 1 of ' + pdfDoc.numPages);
+    const zoomLabel = el('span', 'viewer-zoom-label', '100%');
+    const pagesWrap = el('div', 'viewer-pages');
+    const renderPages = async () => {
+      const token = ++renderToken;
+      clear(pagesWrap);
+      const stageWidth = Math.max(280,
+        stage.clientWidth - 24);
+      for (let pageNo = 1; pageNo <= pdfDoc.numPages; pageNo++) {
+        if (token !== renderToken || !backdrop.isConnected) return;
+        const pdfPage = await pdfDoc.getPage(pageNo);
+        const base = pdfPage.getViewport({ scale: 1 });
+        const fit = stageWidth / base.width;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const viewport = pdfPage.getViewport({
+          scale: fit * zoom * dpr,
+        });
+        const wrap = el('div', 'viewer-page');
+        wrap.dataset.page = String(pageNo);
         const canvas = el('canvas');
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        container.appendChild(canvas);
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        canvas.style.width = Math.floor(base.width * fit * zoom)
+          + 'px';
+        canvas.setAttribute('role', 'img');
+        canvas.setAttribute('aria-label',
+          'Page ' + pageNo + ' of ' + pdfDoc.numPages);
+        wrap.appendChild(canvas);
+        pagesWrap.appendChild(wrap);
         await pdfPage.render({
           canvasContext: canvas.getContext('2d'),
           viewport,
         }).promise;
+        if (pageNo === 1 && status.isConnected) status.remove();
       }
-    } catch {
-      container.appendChild(el('p', 'error-text',
-        'Could not display this PDF.'));
-    }
+    };
+    const gotoPage = (pageNo) => {
+      currentPage = Math.min(pdfDoc.numPages,
+        Math.max(1, pageNo));
+      pageLabel.textContent = 'Page ' + currentPage
+        + ' of ' + pdfDoc.numPages;
+      const target = pagesWrap.querySelector(
+        '[data-page="' + currentPage + '"]');
+      if (target) {
+        stage.scrollTo({
+          top: target.offsetTop - stage.offsetTop - 8,
+          behavior: 'smooth',
+        });
+      }
+    };
+    stage.addEventListener('scroll', () => {
+      const mid = stage.scrollTop + stage.clientHeight / 3;
+      let found = currentPage;
+      for (const node of pagesWrap.children) {
+        if (node.offsetTop - stage.offsetTop <= mid) {
+          found = Number(node.dataset.page);
+        }
+      }
+      if (found !== currentPage) {
+        currentPage = found;
+        pageLabel.textContent = 'Page ' + currentPage
+          + ' of ' + pdfDoc.numPages;
+      }
+    }, { passive: true });
+    toolbar.appendChild(iconButton('Prev', 'chevLeft',
+      'btn btn-sm', () => gotoPage(currentPage - 1)));
+    toolbar.appendChild(pageLabel);
+    toolbar.appendChild(iconButton('Next', 'chevRight',
+      'btn btn-sm', () => gotoPage(currentPage + 1)));
+    toolbar.appendChild(iconButton('Zoom out', 'minus',
+      'btn btn-sm', async () => {
+        zoom = Math.max(0.5, Math.round((zoom - 0.25) * 100) / 100);
+        zoomLabel.textContent = Math.round(zoom * 100) + '%';
+        await renderPages();
+      }));
+    toolbar.appendChild(zoomLabel);
+    toolbar.appendChild(iconButton('Zoom in', 'plus',
+      'btn btn-sm', async () => {
+        zoom = Math.min(3, Math.round((zoom + 0.25) * 100) / 100);
+        zoomLabel.textContent = Math.round(zoom * 100) + '%';
+        await renderPages();
+      }));
+    toolbar.appendChild(download);
+    clear(stage);
+    stage.appendChild(pagesWrap);
+    await renderPages();
+  } catch (error) {
+    if (!backdrop.isConnected) return;
+    status.textContent = 'Could not display this document. '
+      + errorText(error);
+    status.classList.add('error-text');
   }
-  const download = el('a', 'btn', 'Download copy');
-  download.href = url;
-  download.download = metadata.title;
-  body.appendChild(download);
-  body.appendChild(el('p', 'muted',
-    'Downloaded copies are not encrypted. Keep them safe.'));
-  modal(metadata.title, body, true);
 }
 
 const DOC_LABELS = {
@@ -1804,8 +2041,7 @@ function addTile(title, subtitle, onClick) {
   tile.appendChild(iconWrap);
   tile.appendChild(el('strong', null, title));
   if (subtitle) tile.appendChild(el('span', null, subtitle));
-  tile.addEventListener('click', onClick);
-  return tile;
+  return guardClick(tile, onClick);
 }
 // Grid of document box cards plus a dashed add tile (when editable).
 function documentsGrid(files, { canEdit, onAdd, onChanged, emptyText }) {
@@ -1852,7 +2088,7 @@ function reuploadDocumentModal(file, onDone) {
   submit.type = 'button';
   submit.appendChild(icon('upload'));
   submit.appendChild(el('span', null, 'Re-upload file'));
-  submit.addEventListener('click', async () => {
+  guardClick(submit, async () => {
     error.textContent = '';
     if (!input.files.length) {
       error.textContent = 'Choose a file first.';
@@ -1864,7 +2100,7 @@ function reuploadDocumentModal(file, onDone) {
     try {
       await api.uploadFile('labour', null, file.doc_type,
         input.files[0], file.title, file.expires_on || null,
-        null, file.id);
+        (fraction) => setButtonProgress(submit, fraction), file.id);
       toast('Document re-uploaded.');
       closeModal(backdrop);
       onDone();
@@ -1940,7 +2176,7 @@ function uploadDocumentModal({ title, ownerType, ownerId, types,
   submit.type = 'button';
   submit.appendChild(icon('upload'));
   submit.appendChild(el('span', null, 'Upload document'));
-  submit.addEventListener('click', async () => {
+  guardClick(submit, async () => {
     error.textContent = '';
     if (!docTitle.value.trim()) {
       error.textContent = 'Give the document a name first.';
@@ -1962,6 +2198,7 @@ function uploadDocumentModal({ title, ownerType, ownerId, types,
         input.files[0], docTitle.value.trim(),
         showExpiry ? (expires.value || null) : null,
         (fraction) => {
+          setButtonProgress(submit, fraction);
           bar.className = 'progress-bar';
           bar.style.width = Math.round(fraction * 100) + '%';
           status.textContent = fraction >= 1
@@ -2086,7 +2323,9 @@ async function pageLabourDetail(page, id) {
   docsCard.appendChild(docsBody);
   page.appendChild(docsCard);
   const canEditDocs = canEditLabourDocs();
+  let docsSeq = 0;
   const loadDocs = async () => {
+    const seq = ++docsSeq;
     if (!canViewLabourDocs()) {
       clear(docsBody);
       docsBody.appendChild(el('p', 'muted',
@@ -2098,6 +2337,7 @@ async function pageLabourDetail(page, id) {
     const params = { owner_type: 'labour', owner_id: id };
     if (docSearch.value.trim()) params.search = docSearch.value.trim();
     const data = await api.request('file.list', params);
+    if (seq !== docsSeq) return;
     clear(docsBody);
     if (!docSearch.value.trim()) {
       const statusRow = el('div', 'doc-status-row');
@@ -2212,11 +2452,14 @@ async function pageFinance(page) {
   toolbar.appendChild(companyWrap);
   toolbar.appendChild(searchWrap);
   const results = el('div');
+  let loadSeq = 0;
   const load = async (pageNo = 1) => {
+    const seq = ++loadSeq;
     loading(results);
     const params = addCompanyFilter({ page: pageNo });
     if (search.value.trim()) params.search = search.value.trim();
     const data = await api.request('payment.finance', params);
+    if (seq !== loadSeq) return;
     clear(results);
     const grand = statCard({
       label: 'Total paid to all labour (AED)', value: data.grand_total_aed,
@@ -2953,11 +3196,14 @@ async function pageSearch(page) {
   toolbar.appendChild(companyWrap);
   toolbar.appendChild(termWrap);
   const results = el('div', 'search-results');
-  toolbar.appendChild(button('Search', 'btn btn-primary', async () => {
+  let searchSeq = 0;
+  const runSearch = async () => {
+    const seq = ++searchSeq;
     loading(results);
     try {
       const data = await api.request('labour.search',
         addCompanyFilter({ mode: modeValue, term: term.value.trim() }));
+      if (seq !== searchSeq) return;
       clear(results);
       if (!data.items.length) {
         results.appendChild(el('p', 'muted', 'No exact match found.'));
@@ -2973,13 +3219,20 @@ async function pageSearch(page) {
         results.appendChild(card);
       }
     } catch (error) {
+      if (seq !== searchSeq) return;
       clear(results);
       results.appendChild(el('p', 'error-text', errorText(error)));
     }
-  }));
+  };
+  const searchBtn = button('Search', 'btn btn-primary', runSearch);
+  toolbar.appendChild(searchBtn);
+  term.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') searchBtn.click();
+  });
   searchCard.appendChild(toolbar);
   page.appendChild(searchCard);
   page.appendChild(results);
+  if (term.value.trim()) runSearch();
 }
 
 // ---------------- Companies ----------------
@@ -3122,12 +3375,8 @@ async function pageCompanies(page) {
   clear(page);
   const headActions = [];
   if (canManageCompanies()) {
-    const addBtn = el('button', 'btn btn-primary');
-    addBtn.type = 'button';
-    addBtn.appendChild(icon('plus'));
-    addBtn.appendChild(el('span', null, 'Add company'));
-    addBtn.addEventListener('click', () => companyFormModal(null,
-      (id) => navigate('company-detail', id)));
+    const addBtn = primaryIconButton('Add company', 'plus', () =>
+      companyFormModal(null, (id) => navigate('company-detail', id)));
     headActions.push(addBtn);
   }
   page.appendChild(pageHead('Companies',
@@ -3250,11 +3499,14 @@ async function pageCompanyDetail(page, id) {
   const docsBody = el('div');
   docsCard.appendChild(docsBody);
   page.appendChild(docsCard);
+  let docsSeq = 0;
   const loadDocs = async () => {
+    const seq = ++docsSeq;
     loading(docsBody);
     const params = { owner_type: 'company', owner_id: company.id };
     if (search.value.trim()) params.search = search.value.trim();
     const data = await api.request('file.list', params);
+    if (seq !== docsSeq) return;
     clear(docsBody);
     if (!search.value.trim()) {
       const valueNode = docStat.querySelector('.stat-value');
@@ -3579,13 +3831,16 @@ async function pageAudit(page) {
     toolbar.appendChild(wrap);
   }
   const results = el('div');
+  let loadSeq = 0;
   const load = async (pageNo = 1) => {
+    const seq = ++loadSeq;
     loading(results);
     const params = { page: pageNo };
     if (from.value) params.from = from.value;
     if (to.value) params.to = to.value;
     if (action.value.trim()) params.action = action.value.trim();
     const data = await api.request('audit.list', params);
+    if (seq !== loadSeq) return;
     clear(results);
     const listCard = el('div', 'card');
     listCard.appendChild(cardHead('Activity',
@@ -3610,13 +3865,14 @@ async function pageAudit(page) {
 
 // ---------------- Router ----------------
 async function render() {
+  const seq = ++renderSeq;
   for (const url of blobUrls) URL.revokeObjectURL(url);
   blobUrls = [];
   if (!api.user()) {
     renderLogin();
     return;
   }
-  const page = el('div');
+  const page = el('div', 'page');
   shell(page);
   try {
     if (route === 'dashboard') await pageDashboard(page);
@@ -3640,9 +3896,12 @@ async function render() {
     else if (route === 'settings') await pageSettings(page);
     else await pageDashboard(page);
   } catch (error) {
+    if (seq !== renderSeq) return; // superseded navigation
     clear(page);
     const card = el('div', 'card');
     card.appendChild(el('p', 'error-text', errorText(error)));
+    card.appendChild(button('Try again', 'btn btn-primary',
+      () => render()));
     page.appendChild(card);
   }
 }

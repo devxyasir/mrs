@@ -63,7 +63,14 @@ async function httpRequest(action, params = {}) {
   return data.data;
 }
 
-export async function login(username, password) {
+let loginInFlight = null;
+export function login(username, password) {
+  if (loginInFlight) return loginInFlight;
+  loginInFlight = doLogin(username, password)
+    .finally(() => { loginInFlight = null; });
+  return loginInFlight;
+}
+async function doLogin(username, password) {
   const data = await postJson('/auth/login', { username, password });
   csrfToken = data.csrf_token;
   transport = data.transport === 'http' ? 'http' : 'ws';
@@ -106,13 +113,39 @@ export async function logout() {
   currentUser = null;
 }
 
+// Read-only actions are de-duplicated while in flight: repeat
+// clicks / double renders share one API call instead of flooding
+// the server. Mutations are never merged (a second payment may be
+// intentional); buttons guard those at the UI layer.
+const READ_ACTIONS = new Set([
+  'auth.whoami', 'dashboard.stats', 'labour.list', 'labour.get',
+  'labour.search', 'payment.list', 'payment.get', 'payment.finance',
+  'company.list', 'company.get', 'file.list', 'user.list',
+  'audit.list', 'report.generate', 'settings.export.status',
+]);
+const inFlightReads = new Map();
 export function request(action, params = {}) {
-  if (transport === 'http') {
-    if (!csrfToken) throw new Error('E_AUTH');
-    return httpRequest(action, params);
-  }
-  if (!session) throw new Error('E_AUTH');
-  return session.request(action, params);
+  const send = () => {
+    if (transport === 'http') {
+      if (!csrfToken) throw new Error('E_AUTH');
+      return httpRequest(action, params);
+    }
+    if (!session) throw new Error('E_AUTH');
+    return session.request(action, params);
+  };
+  if (!READ_ACTIONS.has(action)) return send();
+  const key = action + '|' + JSON.stringify(params);
+  const existing = inFlightReads.get(key);
+  if (existing) return existing;
+  const promise = Promise.resolve().then(send);
+  inFlightReads.set(key, promise);
+  const done = () => {
+    if (inFlightReads.get(key) === promise) {
+      inFlightReads.delete(key);
+    }
+  };
+  promise.then(done, done);
+  return promise;
 }
 
 /** Chunked upload (SPEC 11.1): WS binary frames or HTTP base64.

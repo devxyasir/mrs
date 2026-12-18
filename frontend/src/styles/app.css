@@ -352,6 +352,21 @@ html[data-theme="dark"] .highlight-card .stat-chip { background: var(--card); co
 .btn svg { width: 17px; height: 17px; }
 .btn:hover { background: var(--content); }
 .btn[disabled] { opacity: 0.55; cursor: not-allowed; }
+button.is-loading, .request-row.is-loading {
+  opacity: 0.75; cursor: progress; pointer-events: none;
+}
+.btn-spinner {
+  width: 15px; height: 15px; flex: 0 0 auto; border-radius: 50%;
+  border: 2px solid currentColor; border-top-color: transparent;
+  animation: mrs-spin 0.7s linear infinite;
+}
+@keyframes mrs-spin { to { transform: rotate(360deg); } }
+.btn-progress-label { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner { animation-duration: 1.6s; }
+}
+body.modal-open { overflow: hidden; }
+.page { min-height: 240px; }
 .btn-primary {
   background: var(--primary); border-color: var(--primary); color: var(--on-primary);
   box-shadow: 0 8px 18px rgba(62, 92, 58, 0.25);
@@ -528,6 +543,39 @@ html[data-theme="dark"] .toast { background: var(--sage-soft); color: var(--text
 .modal-wide { max-width: 920px; }
 .modal-foot { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; flex-wrap: wrap; }
 .viewer-img { max-width: 100%; height: auto; border-radius: 14px; }
+.modal-viewer { max-width: 980px; }
+.viewer-toolbar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.viewer-toolbar .btn { margin: 0; }
+.viewer-page-label, .viewer-zoom-label {
+  font-weight: 600; font-size: 13px; color: var(--muted);
+  min-width: 74px; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.viewer-zoom-label { min-width: 44px; }
+.viewer-download { margin-left: auto !important; }
+.viewer-stage {
+  position: relative; overflow: auto; max-height: 68vh;
+  background: var(--content); border-radius: 18px; padding: 12px;
+  -webkit-overflow-scrolling: touch;
+}
+.viewer-status { text-align: center; color: var(--muted);
+  font-weight: 600; padding: 36px 12px; }
+.viewer-pages { display: grid; gap: 14px; justify-items: center; }
+.viewer-page canvas {
+  display: block; max-width: none; height: auto;
+  background: #fff; border-radius: 6px;
+  box-shadow: var(--shadow-card);
+}
+.viewer .watermark { margin: 12px 0 2px; }
+.viewer-note { margin: 0; font-size: 13px; }
+@media (max-width: 640px) {
+  .viewer-stage { max-height: 62vh; padding: 8px; }
+  .viewer-toolbar .btn { padding: 8px 11px; }
+  .viewer-download { margin-left: 0 !important; }
+}
 .watermark { color: var(--faint); font-size: 13px; margin-bottom: 10px; }
 .search-results { display: grid; gap: 16px; }
 .search-results > .card {

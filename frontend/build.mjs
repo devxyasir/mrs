@@ -122,6 +122,7 @@ const fontNames = assetFiles.filter(isFont)
 const cssName = renamed.get('app.css');
 const mainName = renamed.get('main.js');
 const chartName = renamed.get('chart.umd.min.js');
+const themeName = renamed.get('theme-init.js');
 // Installer + front controller read this to find the versioned CSS
 // and the config module the installer pins the server key into.
 writeFileSync(join(out, 'asset-manifest.json'), JSON.stringify({
@@ -139,6 +140,7 @@ const shell = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Manpower Records System</title>
+<script src="assets/js/${themeName}" integrity="${sri(join(out, 'js', themeName))}"></script>
 <link rel="stylesheet" href="assets/${cssName}" integrity="${sri(join(out, cssName))}">
 </head>
 <body>

@@ -32,6 +32,9 @@ the next step.
 22. PDF upload fix: structural active-content scan (normal
     Chrome/Word/scanner PDFs accepted), 25 MB documents,
     specific upload error messages
+23. Button loading/anti-multi-click on every action, in-site
+    PDF/image viewer (zoom, page navigation, download copy),
+    UI stability (persistent shell, sequenced loaders)
 
 ## Local check (this workspace)
 ```bash
