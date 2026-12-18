@@ -64,6 +64,37 @@ function errorText(error) {
     E_AUTH: 'Session expired or re-authentication needed.',
     E_FORBIDDEN: 'You do not have permission for this.',
     E_VALIDATION: 'Please check the form and try again.',
+    E_UPLOAD_TOO_LARGE: 'File is too large. Documents can be up '
+      + 'to 25 MB, pictures and payment proofs up to 10 MB.',
+    E_UPLOAD_TYPE: 'That file type is not allowed here. Use a '
+      + 'PDF, JPG, PNG or WebP file (pictures: image only).',
+    E_UPLOAD_FILENAME: 'That file name cannot be used. Rename '
+      + 'the file simply, for example passport.pdf, and try again.',
+    E_UPLOAD_TITLE: 'Give the document a name first.',
+    E_UPLOAD_PDF_ACTIVE: 'This PDF contains active content '
+      + '(scripts, embedded files or actions), so it was '
+      + 'rejected. Print or export it again as a plain PDF, '
+      + 'or upload a scan/photo instead.',
+    E_UPLOAD_PDF_ENCRYPTED: 'This PDF is password-protected. '
+      + 'Remove the password, or upload an unprotected copy.',
+    E_UPLOAD_PDF_INVALID: 'This PDF looks damaged or '
+      + 'incomplete. Export or scan it again and re-upload.',
+    E_UPLOAD_IMAGE: 'That image could not be read, or it is '
+      + 'too large. Try a JPG or PNG under 10 MB.',
+    E_UPLOAD_MALWARE: 'The file was rejected by the safety '
+      + 'scan. Upload a clean copy.',
+    E_UPLOAD_SCANNER: 'The safety scan is unavailable right '
+      + 'now. Try again in a few minutes.',
+    E_UPLOAD_CAP: 'Upload limit for this hour reached. '
+      + 'Wait a while and try again.',
+    E_UPLOAD_BUSY: 'Another upload is already in progress. '
+      + 'Wait for it to finish, then try again.',
+    E_UPLOAD_LIMIT: 'This person already has 20 documents of '
+      + 'this type. Delete an old one first.',
+    E_UPLOAD_INCOMPLETE: 'The upload did not finish. Check '
+      + 'your connection and try again.',
+    E_UPLOAD_INVALID: 'The file was rejected. Try a plain PDF, '
+      + 'JPG, PNG or WebP copy.',
     E_NOT_FOUND: 'Not found.',
     E_FILE_MISSING: 'Missing file. The record is saved, but the '
       + 'stored document file is missing. Use Re-upload.',

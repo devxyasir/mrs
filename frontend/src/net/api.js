@@ -117,8 +117,27 @@ export function request(action, params = {}) {
 
 /** Chunked upload (SPEC 11.1): WS binary frames or HTTP base64.
  * onProgress(fraction) is called after each chunk, 0..1. */
+const UPLOAD_POLICY = {
+  passport: [['pdf', 'jpg', 'jpeg', 'png', 'webp'], 26214400],
+  id: [['pdf', 'jpg', 'jpeg', 'png', 'webp'], 26214400],
+  picture: [['jpg', 'jpeg', 'png', 'webp'], 10485760],
+  payment_proof: [['jpg', 'jpeg', 'png', 'webp'], 10485760],
+  ejari: [['pdf', 'jpg', 'jpeg', 'png', 'webp'], 26214400],
+  trade_licence: [['pdf', 'jpg', 'jpeg', 'png', 'webp'], 26214400],
+  other: [['pdf', 'jpg', 'jpeg', 'png', 'webp'], 26214400],
+};
+
 export async function uploadFile(ownerType, ownerId, docType, file,
   title, expiresOn = null, onProgress = null, replaceFileId = null) {
+  // Client-side pre-checks mirror the server policy so the user
+  // gets a specific reason immediately, not after uploading.
+  const policy = UPLOAD_POLICY[docType];
+  if (policy) {
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (!policy[0].includes(ext)) throw new Error('E_UPLOAD_TYPE');
+    if (!file.size) throw new Error('E_UPLOAD_INCOMPLETE');
+    if (file.size > policy[1]) throw new Error('E_UPLOAD_TOO_LARGE');
+  }
   const begin = await request('file.upload.begin', {
     owner_type: ownerType,
     owner_id: ownerId,
@@ -135,11 +154,22 @@ export async function uploadFile(ownerType, ownerId, docType, file,
   for (let offset = 0; offset < bytes.length; offset += 65536) {
     const chunk = bytes.subarray(offset, offset + 65536);
     if (transport === 'http') {
-      await httpRequest('file.upload.chunk', {
-        upload_id: begin.upload_id,
-        index,
-        data_b64: bytesToB64(chunk),
-      });
+      // Retry rate-limit responses with backoff instead of
+      // failing a large upload halfway through.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await httpRequest('file.upload.chunk', {
+            upload_id: begin.upload_id,
+            index,
+            data_b64: bytesToB64(chunk),
+          });
+          break;
+        } catch (error) {
+          if (error.message !== 'E_RATE' || attempt >= 20) throw error;
+          await new Promise((resolve) =>
+            setTimeout(resolve, 250 * (attempt + 1)));
+        }
+      }
     } else {
       await session.sendFileChunk(hexToBytes(begin.upload_id), index, chunk);
     }

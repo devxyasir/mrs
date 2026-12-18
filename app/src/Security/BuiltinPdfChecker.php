@@ -18,8 +18,10 @@ final class BuiltinPdfChecker implements PdfChecker
         if ($content === false) {
             throw new UploadRejected('pdf unreadable');
         }
-        $pages = preg_match_all('#/Type\s*/Page[^s]#', $content);
-        $pages = is_int($pages) && $pages > 0 ? $pages : 1;
+        $pages = UploadGuard::pdfPageCount(
+            UploadGuard::pdfDictionaryText($content)
+        );
+        $pages = $pages > 0 ? $pages : 1;
         if ($pages > 99) {
             throw new UploadRejected('too many pages');
         }

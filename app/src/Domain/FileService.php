@@ -102,7 +102,7 @@ final class FileService
         $title = trim((string) preg_replace('/\s+/u', ' ', (string) $title));
         if ($replaceFileId === null
             && ($title === '' || mb_strlen($title) > 120)) {
-            throw new DomainException('E_VALIDATION');
+            throw new DomainException('E_UPLOAD_TITLE');
         }
         $replaceRow = null;
         if ($replaceFileId !== null) {
@@ -140,16 +140,25 @@ final class FileService
             default => false,
         };
         if (!$comboOk) {
-            throw new DomainException('E_VALIDATION');
+            throw new DomainException('E_UPLOAD_TYPE');
         }
-        $extension = UploadGuard::declaredExtension($declaredName, $docType);
+        try {
+            $extension = UploadGuard::declaredExtension(
+                $declaredName, $docType
+            );
+        } catch (UploadRejected $e) {
+            throw new DomainException($e->errorCode);
+        }
         $max = UploadGuard::maxBytes($docType);
-        if ($declaredSize < 1 || $declaredSize > $max) {
-            throw new DomainException('E_VALIDATION');
+        if ($declaredSize < 1) {
+            throw new DomainException('E_UPLOAD_INCOMPLETE');
+        }
+        if ($declaredSize > $max) {
+            throw new DomainException('E_UPLOAD_TOO_LARGE');
         }
         foreach ($this->uploads as $state) {
             if ($state['session'] === $sessionKey) {
-                throw new DomainException('E_VALIDATION'); // one at a time
+                throw new DomainException('E_UPLOAD_BUSY'); // one at a time
             }
         }
         if ($this->persistentUploads) {
@@ -161,7 +170,7 @@ final class FileService
                         hash('sha256', $sessionKey)
                     )
                     && (int) ($other['started'] ?? 0) > time() - 7200) {
-                    throw new DomainException('E_VALIDATION');
+                    throw new DomainException('E_UPLOAD_BUSY');
                 }
             }
         }
@@ -188,7 +197,7 @@ final class FileService
                 ]);
             }
             if ($count !== null && (int) $count->fetch()['c'] >= 20) {
-                throw new DomainException('E_VALIDATION');
+                throw new DomainException('E_UPLOAD_LIMIT');
             }
         } elseif ($effectiveOwner === 'company') {
             // owner_id is the company public_id hex; legacy null/'1'
@@ -245,13 +254,13 @@ final class FileService
         if ($state === null || !$this->sessionMatches($state, $sessionKey)
             || $index !== $state['next_index']
             || strlen($data) > 65536) {
-            throw new DomainException('E_VALIDATION');
+            throw new DomainException('E_UPLOAD_INCOMPLETE');
         }
         $received = $state['received'] + strlen($data);
         if ($received > $state['declared_size']
             || $received > UploadGuard::maxBytes($state['doc_type'])) {
             $this->abortUpload($uploadIdHex);
-            throw new DomainException('E_VALIDATION');
+            throw new DomainException('E_UPLOAD_TOO_LARGE');
         }
         if (file_put_contents($state['tmp_path'], $data, FILE_APPEND) === false) {
             $this->abortUpload($uploadIdHex);
@@ -496,11 +505,11 @@ final class FileService
                 'file_missing' => false,
                 'replaced' => $replaceRow !== null,
             ];
-        } catch (UploadRejected) {
+        } catch (UploadRejected $e) {
             $this->audit->log(
                 $state['actor'], 'file.upload', 'file', null, $ip, 'denied'
             );
-            throw new DomainException('E_VALIDATION');
+            throw new DomainException($e->errorCode);
         } finally {
             @unlink($tmpPath);
             if ($cleanPath !== null) {

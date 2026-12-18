@@ -27,6 +27,11 @@ the next step.
 18. Permanent delete labour / delete company (admin + re-auth)
 19. Print reports: labour list, per-labour payment statement,
     combined and company reports (preview + print/save PDF)
+20. Missing-file Re-upload + decrypted database SQL export
+21. Database export/import (decrypted + encrypted, restorable)
+22. PDF upload fix: structural active-content scan (normal
+    Chrome/Word/scanner PDFs accepted), 25 MB documents,
+    specific upload error messages
 
 ## Local check (this workspace)
 ```bash

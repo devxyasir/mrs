@@ -679,3 +679,26 @@ Verified: 469 PHP tests 0 failures (24 new ImportTest round-trips:
 decrypted replace/merge, encrypted replace, wrong passwords,
 malicious SQL rejected, search/totals after import); JS crypto +
 UI lint green; checker OK; frontend build green.
+
+## Step 22 - PDF upload fix (2026-12-18)
+Live PDF uploads failed with generic E_VALIDATION. Root cause:
+the PDF active-content guard substring-searched raw bytes, so
+normal PDFs were rejected - Chrome print-to-PDF subset font
+names (/AAAAAA+...) contain "/AA", Word/LibreOffice PDFs carry
+a benign destination /OpenAction, and scanned-image stream
+bytes randomly contain "/JS"/"/AA". Guard now scans dictionary
+name tokens outside stream bodies plus decompressed object
+streams (hex-escaped names decoded); destination-form
+/OpenAction allowed, action-form and /JavaScript, /JS, /Launch,
+/EmbeddedFile(s), /AA, /XFA, /RichMedia etc. still rejected;
+password-protected PDFs rejected with a specific reason.
+Also: PDF header offset/finfo variance tolerated, unicode/space/
+dot filenames accepted, document cap raised to 25 MB (pictures/
+proofs 10 MB), file chunks exempt from the general HTTP rate
+bucket (400 chunks for 25 MB) with client E_RATE retry, and
+every upload failure returns a specific E_UPLOAD_* code with a
+plain-language UI message instead of generic E_VALIDATION.
+Verified: 493 PHP tests 0 failures (24 new PdfUploadTest);
+real Chrome/Word/scanner PDFs uploaded + downloaded byte-exact
+via shared HTTP API on MariaDB E2E; active PDF rejected
+E_UPLOAD_PDF_ACTIVE; JS/UI lint, checker, manifest, build green.

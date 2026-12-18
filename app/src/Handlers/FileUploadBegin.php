@@ -27,7 +27,7 @@ final class FileUploadBegin
                 'passport', 'id', 'picture', 'payment_proof',
                 'ejari', 'trade_licence', 'other',
             ]],
-            'size' => ['type' => 'int', 'min' => 1, 'max' => 10485760],
+            'size' => ['type' => 'int', 'min' => 1, 'max' => 67108864],
             'declared_name' => ['type' => 'string', 'min' => 1, 'max' => 255],
             'expires_on' => ['type' => 'date', 'nullable' => true, 'optional' => true],
             'title' => ['type' => 'title'],

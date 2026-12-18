@@ -59,7 +59,14 @@ final class HttpApi
         if (!is_string($action) || !is_array($params)) {
             return [422, ['ok' => false, 'code' => 'E_VALIDATION']];
         }
-        if (!$this->rateAllow(bin2hex($session['session_hash']))) {
+        // File chunks are exempt from the general bucket: a 25 MB
+        // document is 400 chunk requests, far beyond a 40 burst,
+        // and chunk routes already require session + CSRF + RBAC
+        // with per-upload size and hourly caps in FileService.
+        $isChunk = $action === 'file.upload.chunk'
+            || $action === 'file.download.chunk';
+        if (!$isChunk
+            && !$this->rateAllow(bin2hex($session['session_hash']))) {
             return [429, ['ok' => false, 'code' => 'E_RATE']];
         }
         $ctx = new Context(
@@ -116,7 +123,8 @@ final class HttpApi
             'E_NOT_FOUND', 'E_FILE_MISSING' => 404,
             'E_VALIDATION' => 422,
             'E_RATE' => 429,
-            default => 500,
+            default => str_starts_with($code, 'E_UPLOAD_')
+                ? 422 : 500,
         };
     }
 
@@ -133,11 +141,11 @@ final class HttpApi
         if (!is_string($uploadId) || !PublicId::isValidHex($uploadId)
             || !is_int($index) || $index < 0 || !is_string($b64)
             || strlen($b64) > 90000) {
-            throw new DomainException('E_VALIDATION');
+            throw new DomainException('E_UPLOAD_INCOMPLETE');
         }
         $data = base64_decode($b64, true);
         if ($data === false || strlen($data) > self::CHUNK_BYTES) {
-            throw new DomainException('E_VALIDATION');
+            throw new DomainException('E_UPLOAD_INCOMPLETE');
         }
         $this->services->files->uploadChunk(
             $uploadId,
