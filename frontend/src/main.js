@@ -607,7 +607,7 @@ function shell(pageNode) {
   sidebar.setAttribute('aria-label', 'Main');
   const brand = el('div', 'brand');
   brand.appendChild(el('span', 'brand-mark', 'MRS'));
-  const brandText = el('span');
+  const brandText = el('span', 'brand-text');
   const brandName = el('span', 'brand-name');
   brandName.appendChild(document.createTextNode('Manpower'));
   brandName.appendChild(el('em', null, 'Records'));
@@ -668,6 +668,17 @@ function shell(pageNode) {
 
   const main = el('main', 'main');
   const topbar = el('div', 'topbar');
+  // Compact brand for the phone top header (the sidebar brand is
+  // hidden there because the sidebar becomes the bottom nav).
+  const topBrand = el('div', 'topbar-brand');
+  topBrand.appendChild(el('span', 'brand-mark', 'MRS'));
+  const topBrandText = el('span', 'brand-text');
+  const topBrandName = el('span', 'brand-name');
+  topBrandName.appendChild(document.createTextNode('Manpower'));
+  topBrandName.appendChild(el('em', null, 'Records'));
+  topBrandText.appendChild(topBrandName);
+  topBrand.appendChild(topBrandText);
+  topbar.appendChild(topBrand);
   const topTitle = el('div', 'topbar-title');
   const today = new Date().toLocaleDateString(undefined, {
     weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -679,7 +690,7 @@ function shell(pageNode) {
   searchPill.appendChild(icon('search'));
   const globalSearch = el('input');
   globalSearch.type = 'search';
-  globalSearch.placeholder = 'Search passport, name, contact…';
+  globalSearch.placeholder = 'Search labour…';
   globalSearch.setAttribute('aria-label', 'Search labour');
   globalSearch.autocomplete = 'off';
   globalSearch.addEventListener('keydown', (event) => {

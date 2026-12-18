@@ -757,3 +757,22 @@ page 2, overflow checks pass at 320/390 on all pages, no console
 errors. 493 PHP tests, JS crypto + UI lint, checker, manifest,
 frontend build green. Screenshots: button-loading.png,
 pdf-viewer-desktop.png, pdf-viewer-390.png.
+
+## Step 25 - Header / navigation redesign all devices (2026-12-18)
+Yasir reported the header going out of layout (nav pills in a row,
+Log out dropped below). Root causes found: .nav-row had no base
+style (only the phone bottom-bar rule), brand name/subtitle clipped
+in the 208-238px sidebar, the help card pushed Log out below the
+fold on shorter windows, and phones/tablets had no designed top
+header. Fix: explicit nav-row column on desktop (scrolls inside
+the sidebar, brand/profile/Log out always visible; help card hides
+under 860px window height); brand/username/date truncate with
+ellipsis; search pill flexes instead of fixed width. Tablet
+821-1100px: sidebar becomes a top header (brand + Log out pill on
+row one, nav pills in one scrollable row below). Phones <=820px:
+designed top header card (brand + date, then search/theme/bell/
+avatar) with the fixed bottom nav for pages + Log out. Verified
+headless Chromium seeded stub API: overflow check on all 8 pages
+at 320/360/390/430/640/768/820/900/1024/1280/1440, zero console
+errors; screenshots header-360/768/1024/1440.png. 493 PHP tests,
+JS crypto + UI lint, checker, manifest, frontend build green.
