@@ -180,3 +180,38 @@ Then deploy the tree (or the release zip) as above: extract at the
 domain/subfolder root, keep `app/config/local.php`,
 `app/config/secrets/` and `storage/` on upgrades, delete the zip
 after extracting, Ctrl+F5 once.
+
+## Fresh install, recovery, missing files, decrypted export (Step 20)
+Fresh install is the default path: create a NEW empty database and
+user in hPanel, assign the user, extract the zip in the domain root
+(or subfolder), open the site immediately, keep Shared hosting,
+enter the hPanel database values, admin username/password, a
+database export password (min 8; only a secure hash is stored),
+check the site address, and install. Then back up
+`app/config/secrets/master.key` offline and sign in.
+
+Recovery (optional, below fresh install on the setup page)
+reconnects replaced code to an existing MRS database: it verifies
+the required tables, at least one user, and that the ORIGINAL
+`app/config/secrets/master.key` on the server decrypts existing
+data, then writes only `app/config/local.php` +
+`app/config/installed.lock` and creates storage/tmp/quarantine if
+missing. It never creates tables/admin, generates keys, or deletes
+anything. If the original master.key is missing/wrong, old
+encrypted data cannot be read; restore the key from backup/trash
+or fresh-install into a NEW empty database, leaving the old one
+untouched. There is no reset/drop option.
+
+Document records whose stored blob is missing show "Missing file"
+with a Re-upload button (labour/company documents and payment
+proofs); re-upload attaches the new file to the same record,
+preserving owner, type, title and expiry.
+
+Settings (admin only) > Decrypted database export: enter your
+admin password AND the export password to download a decrypted
+SQL file (users without credential material, companies, labour,
+payments, file metadata, audit). The file contains sensitive
+plaintext; password hashes, session secrets, wrapped file keys
+and blind indexes are excluded, and document blobs stay encrypted
+in `storage/`. The export password can be set/changed in Settings
+(admin password, plus current export password when changing).

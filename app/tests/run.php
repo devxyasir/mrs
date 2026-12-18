@@ -44,6 +44,8 @@ require __DIR__ . '/MultiCompanyTest.php';
 require __DIR__ . '/DeleteTest.php';
 require __DIR__ . '/ReportTest.php';
 require __DIR__ . '/OpenSslFallbackTest.php';
+require __DIR__ . '/RecoveryMissingFileTest.php';
+require __DIR__ . '/ExportTest.php';
 
 $total = $GLOBALS['mrs_tests'];
 $failures = $GLOBALS['mrs_failures'];

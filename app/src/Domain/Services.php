@@ -14,6 +14,7 @@ final class Services
         public ?UserService $users = null,
         public ?DashboardService $dashboard = null,
         public ?ReportService $reports = null,
+        public ?ExportService $export = null,
     ) {
     }
 }

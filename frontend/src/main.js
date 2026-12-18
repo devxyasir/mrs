@@ -65,6 +65,11 @@ function errorText(error) {
     E_FORBIDDEN: 'You do not have permission for this.',
     E_VALIDATION: 'Please check the form and try again.',
     E_NOT_FOUND: 'Not found.',
+    E_FILE_MISSING: 'Missing file. The record is saved, but the '
+      + 'stored document file is missing. Use Re-upload.',
+    E_ADMIN_PASSWORD: 'Admin password is incorrect.',
+    E_EXPORT_PASSWORD: 'Export password is incorrect.',
+    E_EXPORT_NOT_SET: 'Set an export password first, below.',
     E_CONFLICT: 'This cannot be done yet. The company may still '
       + 'have labour or documents attached.',
     E_DUPLICATE: 'A record like this already exists.',
@@ -439,6 +444,7 @@ const NAV_GROUPS = [
     ['companies', 'Companies', 'building', ['admin', 'manager']],
     ['users', 'Users', 'shield', ['admin']],
     ['audit', 'Audit log', 'scroll', ['admin']],
+    ['settings', 'Settings', 'shield', ['admin']],
   ]],
 ];
 const ROUTE_TITLES = {
@@ -446,7 +452,7 @@ const ROUTE_TITLES = {
   'labour-form': 'Labour', finance: 'Finance',
   'finance-detail': 'Finance', search: 'Search', companies: 'Companies',
   'company-detail': 'Company',
-  users: 'Users', audit: 'Audit log',
+  users: 'Users', audit: 'Audit log', settings: 'Settings',
 };
 
 function shell(pageNode) {
@@ -1718,6 +1724,9 @@ function documentCard(file, canDelete, onChanged) {
   card.appendChild(top);
   card.appendChild(el('h3', null, file.title));
   const meta = el('div', 'doc-meta');
+  if (file.file_missing) {
+    meta.appendChild(pill('Missing file', 'danger'));
+  }
   const badge = expiryBadge(file);
   if (badge) meta.appendChild(badge);
   if (file.created_at) {
@@ -1726,8 +1735,15 @@ function documentCard(file, canDelete, onChanged) {
   }
   if (meta.children.length) card.appendChild(meta);
   const actions = el('div', 'doc-actions');
-  actions.appendChild(iconButton('View', 'eye', 'btn btn-sm', () =>
-    viewFile(file).catch((e) => toast(errorText(e)))));
+  if (file.file_missing) {
+    if (canDelete) {
+      actions.appendChild(iconButton('Re-upload', 'upload',
+        'btn btn-sm btn-primary', () => reuploadDocumentModal(file, onChanged)));
+    }
+  } else {
+    actions.appendChild(iconButton('View', 'eye', 'btn btn-sm', () =>
+      viewFile(file).catch((e) => toast(errorText(e)))));
+  }
   if (canDelete) {
     actions.appendChild(iconButton('Delete', 'trash',
       'btn btn-sm btn-danger', () => {
@@ -1768,6 +1784,65 @@ function documentsGrid(files, { canEdit, onAdd, onChanged, emptyText }) {
     return el('p', 'muted', emptyText || 'No documents yet.');
   }
   return grid;
+}
+// Re-upload a missing stored file into its existing record. The
+// backend preserves owner, type, title and expiry.
+function reuploadDocumentModal(file, onDone) {
+  const body = el('div');
+  body.appendChild(el('p', 'muted',
+    'The database record for "' + file.title + '" is still saved, '
+    + 'but its stored file is missing. Choose the document again; '
+    + 'it will be attached to this same record.'));
+  const input = el('input', 'input');
+  input.type = 'file';
+  input.accept = file.doc_type === 'picture'
+    || file.doc_type === 'payment_proof'
+    ? '.jpg,.jpeg,.png,.webp' : '.pdf,.jpg,.jpeg,.png,.webp';
+  body.appendChild(field('File', input));
+  const chosen = el('p', 'file-chosen');
+  input.addEventListener('change', () => {
+    chosen.textContent = input.files.length
+      ? input.files[0].name + ' ('
+        + Math.max(1, Math.round(input.files[0].size / 1024)) + ' KB)'
+      : '';
+  });
+  body.appendChild(chosen);
+  const error = el('p', 'error-text');
+  body.appendChild(error);
+  const actions = el('div', 'form-actions');
+  const cancel = button('Cancel', 'btn', () => closeModal(backdrop));
+  const submit = el('button', 'btn btn-primary');
+  submit.type = 'button';
+  submit.appendChild(icon('upload'));
+  submit.appendChild(el('span', null, 'Re-upload file'));
+  submit.addEventListener('click', async () => {
+    error.textContent = '';
+    if (!input.files.length) {
+      error.textContent = 'Choose a file first.';
+      input.focus();
+      return;
+    }
+    submit.disabled = true;
+    cancel.disabled = true;
+    try {
+      await api.uploadFile('labour', null, file.doc_type,
+        input.files[0], file.title, file.expires_on || null,
+        null, file.id);
+      toast('Document re-uploaded.');
+      closeModal(backdrop);
+      onDone();
+    } catch (err) {
+      error.textContent = errorText(err);
+      submit.disabled = false;
+      cancel.disabled = false;
+    }
+  });
+  actions.appendChild(cancel);
+  actions.appendChild(submit);
+  body.appendChild(actions);
+  const backdrop = modal('Re-upload missing file', body,
+    { hideFooter: true });
+  return backdrop;
 }
 // Popup upload form shared by company and labour documents.
 // types: [[value, label], ...]; showExpiry adds the expiry date.
@@ -1990,9 +2065,13 @@ async function pageLabourDetail(page, id) {
     if (!docSearch.value.trim()) {
       const statusRow = el('div', 'doc-status-row');
       for (const docType of ['passport', 'id', 'picture']) {
-        const have = data.items.some((f) => f.doc_type === docType);
+        const have = data.items.some(
+          (f) => f.doc_type === docType && !f.file_missing);
+        const missingFile = data.items.some(
+          (f) => f.doc_type === docType && f.file_missing);
         statusRow.appendChild(pill(
-          DOC_LABELS[docType] + (have ? ' uploaded' : ' missing'),
+          DOC_LABELS[docType] + (have ? ' uploaded'
+            : missingFile ? ' missing file' : ' missing'),
           have ? 'ok' : 'warn'));
       }
       docsBody.appendChild(statusRow);
@@ -2259,7 +2338,19 @@ async function pageFinanceDetail(page, labourId) {
               ['Recorded', detail.created_at],
               ['Last edited', detail.updated_at],
             ]));
-            if (detail.proof_file_id) {
+            if (detail.proof_file_id && detail.proof_file_missing) {
+              body.appendChild(pill('Missing file', 'danger'));
+              if (canRecordPayment()) {
+                body.appendChild(button('Re-upload proof',
+                  'btn btn-primary', () => reuploadDocumentModal({
+                    id: detail.proof_file_id,
+                    doc_type: 'payment_proof',
+                    title: 'Payment proof',
+                    expires_on: null,
+                    file_missing: true,
+                  }, () => loadAll(pageNo))));
+              }
+            } else if (detail.proof_file_id) {
               body.appendChild(button('View proof', 'btn', () =>
                 viewFile({ id: detail.proof_file_id })
                   .catch((e) => toast(errorText(e)))));
@@ -2541,7 +2632,9 @@ function reportPaymentsTable(person) {
         + (p.status === 'voided'
           ? ' (voided' + (p.void_reason ? ': ' + p.void_reason : '')
             + ', not counted)' : '')
-        + (p.has_proof ? ' · proof attached' : ''),
+        + (p.has_proof
+          ? (p.proof_file_available === false
+            ? ' · proof missing file' : ' · proof attached') : ''),
       statusPill(p.status),
       p.amount_aed,
     ],
@@ -2586,7 +2679,8 @@ function reportLabourSection(person, report) {
     section.appendChild(reportTable(
       ['Document', 'Type', 'Added', 'Expires'],
       person.documents.map((d) => ({ cells: [
-        d.title, DOC_LABELS[d.doc_type] || d.doc_type,
+        d.title + (d.file_missing ? ' (Missing file)' : ''),
+        DOC_LABELS[d.doc_type] || d.doc_type,
         String(d.created_at).slice(0, 10), d.expires_on,
       ] }))));
   }
@@ -3242,6 +3336,97 @@ async function pageUsers(page) {
   page.appendChild(createCard);
 }
 
+
+// ---------------- Settings (admin) ----------------
+async function pageSettings(page) {
+  loading(page);
+  const status = await api.request('settings.export.status');
+  clear(page);
+  page.appendChild(pageHead('Settings',
+    'Admin-only system settings.'));
+  const card = el('div', 'card');
+  card.appendChild(cardHead('Decrypted database export',
+    [pill(status.export_password_set
+      ? 'Export password set' : 'Export password not set',
+      status.export_password_set ? 'sage' : 'warn')]));
+  card.appendChild(el('p', 'error-text',
+    'Warning: the downloaded SQL file contains sensitive '
+    + 'decrypted data (labour, payments, companies, document '
+    + 'metadata). Keep it private. Password hashes and session '
+    + 'secrets are excluded; document files stay in storage.'));
+  const adminPw = textInput('', 'password');
+  adminPw.autocomplete = 'current-password';
+  const exportPw = textInput('', 'password');
+  exportPw.autocomplete = 'current-password';
+  const grid = el('div', 'form-grid');
+  grid.appendChild(field('Your admin password', adminPw));
+  grid.appendChild(field('Export / decrypt password', exportPw));
+  card.appendChild(grid);
+  const downloadBtn = button('Decrypt and download SQL',
+    'btn btn-primary', async () => {
+      downloadBtn.disabled = true;
+      try {
+        const data = await api.request('settings.export.sql', {
+          admin_password: adminPw.value,
+          export_password: exportPw.value,
+        });
+        const blob = new Blob([data.sql],
+          { type: 'application/sql' });
+        const url = URL.createObjectURL(blob);
+        const a = el('a');
+        a.href = url;
+        a.download = data.filename || 'mrs-decrypted-export.sql';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        adminPw.value = '';
+        exportPw.value = '';
+        toast('Decrypted SQL downloaded. Keep it private.');
+      } catch (error) {
+        toast(errorText(error));
+      } finally {
+        downloadBtn.disabled = false;
+      }
+    });
+  card.appendChild(downloadBtn);
+  page.appendChild(card);
+
+  const change = el('div', 'card');
+  change.appendChild(cardHead(status.export_password_set
+    ? 'Change export password' : 'Set export password'));
+  const adminPw2 = textInput('', 'password');
+  adminPw2.autocomplete = 'current-password';
+  const currentPw = textInput('', 'password');
+  currentPw.autocomplete = 'current-password';
+  const newPw = textInput('', 'password');
+  newPw.autocomplete = 'new-password';
+  const grid2 = el('div', 'form-grid');
+  grid2.appendChild(field('Your admin password', adminPw2));
+  if (status.export_password_set) {
+    grid2.appendChild(field('Current export password', currentPw));
+  }
+  grid2.appendChild(field(
+    'New export password (min 8 characters)', newPw));
+  change.appendChild(grid2);
+  change.appendChild(button('Save export password',
+    'btn btn-primary', async () => {
+      try {
+        await api.request('settings.export.password', {
+          admin_password: adminPw2.value,
+          current_export_password: status.export_password_set
+            ? currentPw.value : null,
+          new_export_password: newPw.value,
+        });
+        toast('Export password saved.');
+        render();
+      } catch (error) {
+        toast(errorText(error));
+      }
+    }));
+  page.appendChild(change);
+}
+
 // ---------------- Audit ----------------
 async function pageAudit(page) {
   clear(page);
@@ -3315,6 +3500,7 @@ async function render() {
     }
     else if (route === 'users') await pageUsers(page);
     else if (route === 'audit') await pageAudit(page);
+    else if (route === 'settings') await pageSettings(page);
     else await pageDashboard(page);
   } catch (error) {
     clear(page);

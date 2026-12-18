@@ -638,3 +638,25 @@ PDF produced 4 pages, no console errors). Screenshots:
 docs/design-preview/{print-combined-report,print-labour-list}.png
 (excluded from zip). Delivered as patch zip with only changed files;
 no database/config/storage files touched.
+
+## Step 20 - Fresh-install default, recovery, missing files, export (2026-12-18)
+Setup page: Fresh install (new empty database) first/default,
+Recover existing database optional below. Recovery verifies tables,
+users and original master.key decryption, writes only local.php +
+installed.lock (0600), creates storage/tmp/quarantine if missing,
+never schema/admin/key generation or deletion; missing/wrong key
+stops with new-empty-database guidance, no reset/drop option.
+Missing document blobs flagged file_available/file_missing in
+lists, payment proof and reports; download returns E_FILE_MISSING;
+UI shows Missing file + Re-upload into the same record (owner,
+type, title, expiry preserved, audited file.replace).
+Settings (admin only): decrypted SQL export requiring admin
+password + export password; installer asks for the export password
+on fresh install and stores only an Argon2id verifier in
+app_settings (never plaintext in source); Settings can set/change
+it; failures throttled + audited; SQL excludes password hashes,
+session/TOTP/recovery secrets, wrapped keys and blind indexes;
+document blobs stay in storage, metadata only.
+Verified: 443 PHP tests 0 failures (recovery, missing-file,
+export suites included); JS crypto + UI lint green; frontend
+build green (version 4f517e5b7088).

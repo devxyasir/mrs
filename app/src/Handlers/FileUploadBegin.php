@@ -31,6 +31,10 @@ final class FileUploadBegin
             'declared_name' => ['type' => 'string', 'min' => 1, 'max' => 255],
             'expires_on' => ['type' => 'date', 'nullable' => true, 'optional' => true],
             'title' => ['type' => 'title'],
+            // Missing-file re-upload: replace this existing record,
+            // preserving owner/type/title/expiry server-side.
+            'replace_file_id' => ['type' => 'id',
+                'nullable' => true, 'optional' => true],
         ])->validate($raw);
         $ownerId = $in['owner_id'] ?? null;
         if ($ownerId !== null && $ownerId !== '1'
@@ -48,7 +52,8 @@ final class FileUploadBegin
             $in['declared_name'],
             $in['expires_on'] ?? null,
             $ctx->ip,
-            $in['title']
+            $in['title'],
+            $in['replace_file_id'] ?? null
         );
         return ['upload_id' => $uploadId];
     }

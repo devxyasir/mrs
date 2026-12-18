@@ -36,6 +36,7 @@ final class ReportService
         private FieldCipher $fields,
         private Audit $audit,
         private CompanyService $companies,
+        private ?string $storageDir = null,
     ) {
     }
 
@@ -132,7 +133,11 @@ final class ReportService
                 'picture' => false];
             foreach ($person['documents'] as $doc) {
                 if (array_key_exists($doc['doc_type'], $status)) {
-                    $status[$doc['doc_type']] = true;
+                    // A record whose encrypted blob was deleted
+                    // does not count as an uploaded document.
+                    $status[$doc['doc_type']] =
+                        $status[$doc['doc_type']]
+                        || ($doc['file_available'] ?? true);
                 }
             }
             $people[$publicId]['document_status'] = $includeDocuments
@@ -430,6 +435,10 @@ final class ReportService
                         $kv
                     ),
                 'has_proof' => $row['proof_file_id'] !== null,
+                'proof_file_available' => $row['proof_file_id'] === null
+                    ? null : $this->proofAvailable(
+                        (int) $row['proof_file_id']
+                    ),
                 'created_at' => (string) $row['created_at'],
             ];
         }
@@ -523,9 +532,41 @@ final class ReportService
                 ),
                 'expires_on' => $row['expires_on'],
                 'created_at' => (string) $row['created_at'],
+                'file_available' => $this->blobAvailable($row),
+                'file_missing' => !$this->blobAvailable($row),
             ];
         }
         return $out;
+    }
+
+    private function proofAvailable(int $fileInternalId): bool
+    {
+        $stmt = $this->db->prepare(
+            'SELECT rel_path, deleted_at FROM files WHERE id = :id'
+        );
+        $stmt->bindValue(':id', $fileInternalId, PDO::PARAM_INT);
+        $stmt->execute();
+        $row = $stmt->fetch();
+        return is_array($row) && $row['deleted_at'] === null
+            && $this->blobAvailable($row);
+    }
+
+    /** @param array<string, mixed> $row */
+    private function blobAvailable(array $row): bool
+    {
+        if ($this->storageDir === null) {
+            return true;
+        }
+        $rel = (string) ($row['rel_path'] ?? '');
+        if ($rel === '' || str_contains($rel, '..')
+            || str_starts_with($rel, '/')) {
+            return false;
+        }
+        $realStorage = realpath($this->storageDir);
+        $realFile = realpath($this->storageDir . '/' . $rel);
+        return $realStorage !== false && $realFile !== false
+            && is_file($realFile)
+            && str_starts_with($realFile, $realStorage);
     }
 
     /**

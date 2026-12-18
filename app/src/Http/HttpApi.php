@@ -110,8 +110,10 @@ final class HttpApi
     {
         return match ($code) {
             'E_AUTH' => 401,
-            'E_FORBIDDEN' => 403,
-            'E_NOT_FOUND' => 404,
+            'E_FORBIDDEN', 'E_ADMIN_PASSWORD',
+            'E_EXPORT_PASSWORD' => 403,
+            'E_EXPORT_NOT_SET' => 409,
+            'E_NOT_FOUND', 'E_FILE_MISSING' => 404,
             'E_VALIDATION' => 422,
             'E_RATE' => 429,
             default => 500,

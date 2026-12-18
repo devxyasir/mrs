@@ -118,7 +118,7 @@ export function request(action, params = {}) {
 /** Chunked upload (SPEC 11.1): WS binary frames or HTTP base64.
  * onProgress(fraction) is called after each chunk, 0..1. */
 export async function uploadFile(ownerType, ownerId, docType, file,
-  title, expiresOn = null, onProgress = null) {
+  title, expiresOn = null, onProgress = null, replaceFileId = null) {
   const begin = await request('file.upload.begin', {
     owner_type: ownerType,
     owner_id: ownerId,
@@ -127,6 +127,7 @@ export async function uploadFile(ownerType, ownerId, docType, file,
     declared_name: file.name,
     expires_on: expiresOn,
     title,
+    replace_file_id: replaceFileId,
   });
   const bytes = new Uint8Array(await file.arrayBuffer());
   const totalChunks = Math.max(1, Math.ceil(bytes.length / 65536));

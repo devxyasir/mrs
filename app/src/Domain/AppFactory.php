@@ -81,7 +81,11 @@ final class AppFactory
             $company,
             new UserService($db, $kms, $passwords, $fields, $audit),
             new DashboardService($db, $fields, $payments),
-            new ReportService($db, $fields, $audit, $company)
+            new ReportService(
+                $db, $fields, $audit, $company,
+                (string) $config['storage_dir']
+            ),
+            new ExportService($db, $fields, $passwords, $audit)
         );
         $dispatcher = new Dispatcher();
         foreach ([
@@ -119,6 +123,9 @@ final class AppFactory
             new \Mrs\Handlers\UserReset(),
             new \Mrs\Handlers\AuditList(),
             new \Mrs\Handlers\ReportGenerate(),
+            new \Mrs\Handlers\SettingsExportStatus(),
+            new \Mrs\Handlers\SettingsExportPassword(),
+            new \Mrs\Handlers\SettingsExportSql(),
         ] as $handler) {
             $dispatcher->register($handler::ACTION, [$handler, 'handle']);
         }

@@ -71,6 +71,13 @@ final class SchemaUpgrade
 
     private static function upgrade(PDO $db, string $driver): void
     {
+        // Settings store (export-password verifier). Additive only.
+        $db->exec(
+            'CREATE TABLE IF NOT EXISTS app_settings (
+                setting_key VARCHAR(64) PRIMARY KEY,
+                setting_value TEXT NOT NULL,
+                updated_at DATETIME NULL)'
+        );
         $companyCols = self::columns($db, $driver, 'company');
         $labourCols = self::columns($db, $driver, 'labour');
         if ($companyCols === [] || $labourCols === []) {

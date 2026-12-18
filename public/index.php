@@ -73,9 +73,43 @@ if ($path === '/install') {
         $val = static fn (string $k, string $d = ''): string =>
             $esc(is_string($old[$k] ?? null) ? $old[$k] : $d);
         $mode = ($old['mode'] ?? 'shared') === 'vps' ? 'vps' : 'shared';
+        $dbFields = static function () use ($val, $mode): string {
+            return '<h3>Hosting type</h3>'
+                . '<label class="field"><input type="radio" name="mode" '
+                . 'value="shared"' . ($mode === 'shared' ? ' checked' : '')
+                . '> Shared hosting (Hostinger, folder like /mrs/) - '
+                . 'full system over HTTPS</label>'
+                . '<label class="field"><input type="radio" name="mode" '
+                . 'value="vps"' . ($mode === 'vps' ? ' checked' : '')
+                . '> VPS / own server (encrypted WebSocket gateway)</label>'
+                . '<h3>Database</h3>'
+                . '<label class="field">Database host (MySQL hostname '
+                . 'from hPanel)<input class="input" name="db_host" value="'
+                . $val('db_host', 'srv844.hstgr.io') . '"></label>'
+                . '<label class="field">Database port'
+                . '<input class="input" name="db_port" type="number" value="'
+                . $val('db_port', '3306') . '"></label>'
+                . '<label class="field">Database socket (optional, '
+                . 'overrides host/port)<input class="input" name="db_socket" '
+                . 'value="' . $val('db_socket') . '"></label>'
+                . '<label class="field">Database name'
+                . '<input class="input" name="db_name" required value="'
+                . $val('db_name', 'u550550079_mrs') . '"></label>'
+                . '<label class="field">Database user'
+                . '<input class="input" name="db_user" required value="'
+                . $val('db_user', 'u550550079_mrs') . '"></label>'
+                . '<label class="field">Database password'
+                . '<input class="input" name="db_pass" type="password" '
+                . 'autocomplete="off"></label>'
+                . '<h3>Site</h3>'
+                . '<label class="field">Site address (exact public URL, '
+                . 'including the folder)<input class="input" name="origin" '
+                . 'required placeholder="https://example.com/mrs" value="'
+                . $val('origin', 'https://mrs.devxyasir.com') . '"></label>';
+        };
         echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
             . '<meta name="viewport" content="width=device-width, '
-            . 'initial-scale=1"><title>Install Manpower Records System'
+            . 'initial-scale=1"><title>Set up Manpower Records System'
             . '</title><link rel="stylesheet" href="' . $esc($base)
             . '/assets/' . $esc($assetCss) . '">'
             . '</head><body><main class="install-wrap"><div class="card install-card">'
@@ -83,11 +117,14 @@ if ($path === '/install') {
             . '<span><span class="brand-name">Manpower<em>Records</em></span>'
             . '<span class="brand-sub">Labour · Finance · Documents</span>'
             . '</span></div>'
-            . '<h1>Install Manpower Records System</h1>'
-            . '<p class="muted">One-time setup. Install immediately '
-            . 'after uploading: anyone who reaches this page before '
-            . 'you can claim the system. After installation this page '
-            . 'is permanently disabled.</p>';
+            . '<h1>Set up Manpower Records System</h1>'
+            . '<p class="muted">For a clean start, use Fresh install '
+            . 'below with a NEW empty database. Recovery is optional '
+            . 'and only for reconnecting an old database when its '
+            . 'original master.key is still available. Complete setup '
+            . 'immediately after uploading: '
+            . 'anyone who reaches this page before you can claim it. '
+            . 'After setup this page is permanently disabled.</p>';
         if ($error !== null) {
             echo '<p class="error-text">' . $esc($error) . '</p>';
         }
@@ -98,47 +135,24 @@ if ($path === '/install') {
             echo '<tr><td>' . $esc($check['name']) . '</td><td>'
                 . $status . ' (' . $esc($check['detail']) . ')</td></tr>';
         }
-        echo '</table><form method="post" action="' . $esc($base)
-            . '/install">'
-            . '<input type="hidden" name="csrf" value="' . $esc($csrf)
-            . '"><h2>Hosting type</h2>'
-            . '<label class="field"><input type="radio" name="mode" '
-            . 'value="shared"' . ($mode === 'shared' ? ' checked' : '')
-            . '> Shared hosting (Hostinger, folder like /mrs/) - '
-            . 'full system over HTTPS</label>'
-            . '<label class="field"><input type="radio" name="mode" '
-            . 'value="vps"' . ($mode === 'vps' ? ' checked' : '')
-            . '> VPS / own server (encrypted WebSocket gateway)</label>'
-            . '<h2>Database</h2>'
-            . '<p class="muted">On Hostinger, first create the '
+        echo '</table>'
+            . '<h2>Fresh install (new empty database) — start here</h2>'
+            . '<p class="muted">On Hostinger, first create a NEW empty '
             . 'database and a database user in hPanel (Databases), '
-            . 'assign the user to the database, then copy the '
-            . 'database name, user, password and MySQL hostname '
-            . 'shown there into this form.</p>'
-            . '<label class="field">Database host (MySQL hostname '
-            . 'from hPanel)<input class="input" name="db_host" value="'
-            . $val('db_host', 'srv844.hstgr.io') . '"></label>'
-            . '<label class="field">Database port'
-            . '<input class="input" name="db_port" type="number" value="'
-            . $val('db_port', '3306') . '"></label>'
-            . '<label class="field">Database socket (optional, '
-            . 'overrides host/port)<input class="input" name="db_socket" '
-            . 'value="' . $val('db_socket') . '"></label>'
-            . '<label class="field">Database name'
-            . '<input class="input" name="db_name" required value="'
-            . $val('db_name', 'u550550079_mrs') . '"></label>'
-            . '<label class="field">Database user'
-            . '<input class="input" name="db_user" required value="'
-            . $val('db_user', 'u550550079_mrs') . '"></label>'
-            . '<label class="field">Database password'
-            . '<input class="input" name="db_pass" type="password" '
-            . 'autocomplete="off"></label>'
+            . 'assign the user to the database, then copy the database '
+            . 'name, user, password and MySQL hostname shown there '
+            . 'into this form. Do not point fresh install at the old '
+            . 'database.</p>'
+            . '<form method="post" action="' . $esc($base) . '/install">'
+            . '<input type="hidden" name="csrf" value="' . $esc($csrf) . '">'
+            . '<input type="hidden" name="install_action" value="fresh">'
+            . $dbFields()
             . '<label class="field"><input type="checkbox" '
             . 'name="create_database" value="1" checked> Create the '
             . 'database automatically if it does not exist (shared '
             . 'hosting usually blocks this; the existing hPanel '
             . 'database is then used)</label>'
-            . '<h2>Administrator account</h2>'
+            . '<h3>Administrator account</h3>'
             . '<label class="field">Admin username'
             . '<input class="input" name="admin_username" required '
             . 'autocomplete="username" value="'
@@ -151,13 +165,37 @@ if ($path === '/install') {
             . '<input class="input" name="admin_password_confirm" '
             . 'type="password" required '
             . 'autocomplete="new-password"></label>'
-            . '<h2>Site</h2>'
-            . '<label class="field">Site address (exact public URL, '
-            . 'including the folder)<input class="input" name="origin" '
-            . 'required placeholder="https://example.com/mrs" value="'
-            . $val('origin', 'https://mrs.devxyasir.com') . '"></label>'
+            . '<label class="field">Database export password '
+            . '(min 8 characters; needed with your admin password '
+            . 'to download a decrypted SQL export from Settings. '
+            . 'Only a secure hash is stored.)'
+            . '<input class="input" name="export_password" '
+            . 'type="password" required '
+            . 'autocomplete="new-password"></label>'
             . '<button class="btn btn-primary" type="submit">'
-            . 'Install now</button></form></div></main></body></html>';
+            . 'Fresh install now</button></form>'
+            . '<h2>Recover existing database (optional)</h2>'
+            . '<p class="muted">Use this when the old MySQL database '
+            . 'still contains your labour, payments and document '
+            . 'records. Recovery reconnects this code to that database '
+            . 'and keeps the old users and passwords. It does not '
+            . 'create tables, reset an admin, generate a new key, or '
+            . 'remove anything.</p>'
+            . '<p class="error-text">The ORIGINAL '
+            . 'app/config/secrets/master.key must already be on this '
+            . 'server. If it is missing or wrong, the old encrypted '
+            . 'data cannot be read and recovery will stop without '
+            . 'changes. Restore that key from a backup/trash, or '
+            . 'fresh-install above into a NEW empty database and '
+            . 'leave the old database untouched. There is no reset '
+            . 'or drop option.</p>'
+            . '<form method="post" action="' . $esc($base) . '/install">'
+            . '<input type="hidden" name="csrf" value="' . $esc($csrf) . '">'
+            . '<input type="hidden" name="install_action" value="recover">'
+            . $dbFields()
+            . '<button class="btn btn-primary" type="submit">'
+            . 'Recover existing database</button></form>'
+            . '</div></main></body></html>';
     };
     if ($method === 'GET') {
         $csrf = bin2hex(random_bytes(32));
@@ -179,7 +217,10 @@ if ($path === '/install') {
         echo '<p>Invalid form token. Reload the install page.</p>';
         return;
     }
+    $installAction = ($_POST['install_action'] ?? 'fresh') === 'recover'
+        ? 'recover' : 'fresh';
     $input = [
+        'install_action' => $installAction,
         'db_host' => $_POST['db_host'] ?? '',
         'db_port' => (int) ($_POST['db_port'] ?? 3306),
         'db_socket' => $_POST['db_socket'] ?? '',
@@ -190,16 +231,19 @@ if ($path === '/install') {
         'admin_username' => $_POST['admin_username'] ?? '',
         'admin_password' => $_POST['admin_password'] ?? '',
         'admin_password_confirm' => $_POST['admin_password_confirm'] ?? '',
+        'export_password' => $_POST['export_password'] ?? '',
         'origin' => $_POST['origin'] ?? '',
         'mode' => $_POST['mode'] ?? 'shared',
         'base_path' => $base,
     ];
     try {
-        $result = $installer->run($input);
+        $result = $installAction === 'recover'
+            ? $installer->recoverExisting($input)
+            : $installer->run($input);
     } catch (Mrs\Install\InstallException $e) {
         $old = $input;
         unset($old['db_pass'], $old['admin_password'],
-            $old['admin_password_confirm']);
+            $old['admin_password_confirm'], $old['export_password']);
         $old['db_port'] = (string) $old['db_port'];
         http_response_code(422);
         $renderForm($e->getMessage(), $old, $formCsrf);
@@ -209,17 +253,32 @@ if ($path === '/install') {
         . 'Max-Age=0; HttpOnly; SameSite=Strict');
     echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         . '<meta name="viewport" content="width=device-width, '
-        . 'initial-scale=1"><title>Installation complete</title>'
+        . 'initial-scale=1"><title>Setup complete</title>'
         . '<link rel="stylesheet" href="' . $esc($base)
         . '/assets/' . $esc($assetCss) . '"></head>'
         . '<body><main class="login-wrap"><div class="login-split">'
         . '<section class="login-side"><p class="brand-mark">MRS</p>'
         . '<h1>Manpower Records</h1>'
         . '<p>Labour, documents and finance in one place.</p></section>'
-        . '<section class="login-panel"><h1>Installation complete</h1>'
-        . '<p>Admin user <strong>' . $esc($result['username'])
-        . '</strong> is ready. Sign in with that username and the '
-        . 'password you just set. Nothing else is needed.</p>';
+        . '<section class="login-panel"><h1>'
+        . ($installAction === 'recover'
+            ? 'Existing database recovered' : 'Installation complete')
+        . '</h1>'
+        . ($installAction === 'recover'
+            ? '<p>Your old database is reconnected. Sign in with '
+                . 'your old username and password. Existing records '
+                . 'were kept: '
+                . (int) ($result['counts']['users'] ?? 0) . ' user(s), '
+                . (int) ($result['counts']['labour'] ?? 0) . ' labour, '
+                . (int) ($result['counts']['payments'] ?? 0)
+                . ' payment(s), '
+                . (int) ($result['counts']['documents'] ?? 0)
+                . ' document record(s). Missing document files can '
+                . 'be re-uploaded from their Missing file cards.</p>'
+            : '<p>Admin user <strong>' . $esc($result['username'])
+                . '</strong> is ready. Sign in with that username '
+                . 'and the password you just set. Nothing else is '
+                . 'needed.</p>');
     foreach ($result['warnings'] ?? [] as $warning) {
         echo '<p class="error-text">' . $esc($warning) . '</p>';
     }

@@ -94,15 +94,37 @@ final class FileService
         string $declaredName,
         ?string $expiresOn,
         string $ip,
-        ?string $title = null
+        ?string $title = null,
+        ?string $replaceFileId = null
     ): string {
         // v1.1: every document needs a proper human title (e.g.
         // "Passport - front page"), enforced server-side.
         $title = trim((string) preg_replace('/\s+/u', ' ', (string) $title));
-        if ($title === '' || mb_strlen($title) > 120) {
+        if ($replaceFileId === null
+            && ($title === '' || mb_strlen($title) > 120)) {
             throw new DomainException('E_VALIDATION');
         }
-        $effectiveOwner = $docType === 'payment_proof' ? 'staged' : $ownerType;
+        $replaceRow = null;
+        if ($replaceFileId !== null) {
+            $replaceRow = $this->findFile($replaceFileId);
+            if ($replaceRow === null
+                || $replaceRow['deleted_at'] !== null) {
+                throw new DomainException('E_NOT_FOUND');
+            }
+            // The existing record is authoritative: owner, type,
+            // title and expiry are preserved whatever the client
+            // sent. This is the missing-file re-upload path.
+            $ownerType = (string) $replaceRow['owner_type'];
+            $docType = (string) $replaceRow['doc_type'];
+            $title = $this->fields->decrypt(
+                (string) $replaceRow['title_enc'],
+                FieldCipher::aad('files', 'title_enc', $replaceFileId),
+                (int) $replaceRow['key_version']
+            );
+            $expiresOn = $replaceRow['expires_on'];
+        }
+        $effectiveOwner = $docType === 'payment_proof'
+            && $replaceRow === null ? 'staged' : $ownerType;
         if (!self::canChange($role, $effectiveOwner)) {
             $this->audit->log($actorId, 'file.upload', 'file', null, $ip, 'denied');
             throw new ForbiddenException('E_FORBIDDEN');
@@ -114,7 +136,7 @@ final class FileService
             'company' => in_array(
                 $docType, ['ejari', 'trade_licence', 'other'], true
             ),
-            'staged' => $docType === 'payment_proof',
+            'staged', 'payment' => $docType === 'payment_proof',
             default => false,
         };
         if (!$comboOk) {
@@ -145,22 +167,27 @@ final class FileService
         }
         $ownerId = $actorId;
         $ownerPublicHex = null;
-        if ($effectiveOwner === 'labour') {
+        if ($replaceRow !== null) {
+            $ownerId = (int) $replaceRow['owner_id'];
+            $ownerPublicHex = $this->ownerPublicId($replaceRow);
+        } elseif ($effectiveOwner === 'labour') {
             $ownerId = $ownerPublicId !== null
                 ? $this->labour->internalId($ownerPublicId) : null;
             if ($ownerId === null) {
                 throw new DomainException('E_NOT_FOUND');
             }
             $ownerPublicHex = $ownerPublicId;
-            $count = $this->db->prepare(
+            $count = $replaceRow !== null ? null : $this->db->prepare(
                 'SELECT COUNT(*) AS c FROM files
                  WHERE owner_type = :ot AND owner_id = :oid
                    AND doc_type = :dt AND deleted_at IS NULL'
             );
-            $count->execute([
-                ':ot' => 'labour', ':oid' => $ownerId, ':dt' => $docType,
-            ]);
-            if ((int) $count->fetch()['c'] >= 20) {
+            if ($count !== null) {
+                $count->execute([
+                    ':ot' => 'labour', ':oid' => $ownerId, ':dt' => $docType,
+                ]);
+            }
+            if ($count !== null && (int) $count->fetch()['c'] >= 20) {
                 throw new DomainException('E_VALIDATION');
             }
         } elseif ($effectiveOwner === 'company') {
@@ -201,6 +228,7 @@ final class FileService
             'received' => 0,
             'next_index' => 0,
             'started' => time(),
+            'replace_file_id' => $replaceFileId,
         ];
         $this->saveUploadState($uploadId);
         return $uploadId;
@@ -290,7 +318,22 @@ final class FileService
                 throw $e;
             }
 
-            $fileId = PublicId::generateHex();
+            $replaceFileId = $state['replace_file_id'] ?? null;
+            $replaceRow = null;
+            if (is_string($replaceFileId) && $replaceFileId !== '') {
+                $replaceRow = $this->findFile($replaceFileId);
+                if ($replaceRow === null
+                    || $replaceRow['deleted_at'] !== null
+                    || !self::canChange(
+                        (string) $state['role'],
+                        (string) $replaceRow['owner_type']
+                    )) {
+                    throw new DomainException('E_NOT_FOUND');
+                }
+            } else {
+                $replaceFileId = null;
+            }
+            $fileId = $replaceFileId ?? PublicId::generateHex();
             $relPath = $this->relativePath(
                 $state['owner_type'],
                 $state['owner_public'],
@@ -310,8 +353,13 @@ final class FileService
             }
 
             $dek = FileCipher::generateDek();
+            // Replace writes beside the target first, so a failed
+            // validation/DB write never destroys an existing blob.
+            $writePath = $replaceRow !== null
+                ? $absPath . '.replace-' . bin2hex(random_bytes(6))
+                : $absPath;
             $in = fopen($sourcePath, 'rb');
-            $out = fopen($absPath, 'xb');
+            $out = fopen($writePath, 'xb');
             if ($in === false || $out === false) {
                 throw new DomainException('E_SERVER');
             }
@@ -321,10 +369,76 @@ final class FileService
                 fclose($in);
                 fclose($out);
             }
-            chmod($absPath, 0600);
+            chmod($writePath, 0600);
             $size = (int) filesize($sourcePath);
 
             try {
+                if ($replaceRow !== null) {
+                    $stmt = $this->db->prepare(
+                        'UPDATE files SET mime = :mime, '
+                        . 'size_bytes = :size, rel_path = :rel, '
+                        . 'wrapped_dek = :dek, key_version = :kv '
+                        . 'WHERE id = :id AND deleted_at IS NULL'
+                    );
+                    $stmt->bindValue(':mime', $mime);
+                    $stmt->bindValue(':size', $size, PDO::PARAM_INT);
+                    $stmt->bindValue(':rel', $relPath);
+                    Db::bindBlob(
+                        $stmt, ':dek',
+                        $this->fileCipher->wrapDek($dek, $fileId)
+                    );
+                    $stmt->bindValue(
+                        ':kv', $this->kms->currentVersion(),
+                        PDO::PARAM_INT
+                    );
+                    $stmt->bindValue(
+                        ':id', (int) $replaceRow['id'], PDO::PARAM_INT
+                    );
+                    $stmt->execute();
+                    if ($stmt->rowCount() < 1) {
+                        throw new DomainException('E_NOT_FOUND');
+                    }
+                    if (!@rename($writePath, $absPath)) {
+                        // Put the old metadata back; the old blob
+                        // (if any) was never touched.
+                        $restore = $this->db->prepare(
+                            'UPDATE files SET mime = :mime, '
+                            . 'size_bytes = :size, rel_path = :rel, '
+                            . 'wrapped_dek = :dek, '
+                            . 'key_version = :kv WHERE id = :id'
+                        );
+                        $restore->bindValue(
+                            ':mime', (string) $replaceRow['mime']
+                        );
+                        $restore->bindValue(
+                            ':size', (int) $replaceRow['size_bytes'],
+                            PDO::PARAM_INT
+                        );
+                        $restore->bindValue(
+                            ':rel', (string) $replaceRow['rel_path']
+                        );
+                        Db::bindBlob(
+                            $restore, ':dek',
+                            (string) $replaceRow['wrapped_dek']
+                        );
+                        $restore->bindValue(
+                            ':kv', (int) $replaceRow['key_version'],
+                            PDO::PARAM_INT
+                        );
+                        $restore->bindValue(
+                            ':id', (int) $replaceRow['id'],
+                            PDO::PARAM_INT
+                        );
+                        $restore->execute();
+                        throw new DomainException('E_SERVER');
+                    }
+                    chmod($absPath, 0600);
+                    $oldRel = (string) $replaceRow['rel_path'];
+                    if ($oldRel !== $relPath
+                        && !str_contains($oldRel, '..')) {
+                        @unlink($this->storageDir . '/' . $oldRel);
+                    }
+                } else {
                 $stmt = $this->db->prepare(
                     'INSERT INTO files
                      (public_id, owner_type, owner_id, doc_type, title_enc,
@@ -357,13 +471,19 @@ final class FileService
                 $stmt->bindValue(':actor', $state['actor'], PDO::PARAM_INT);
                 $stmt->bindValue(':now', date('Y-m-d H:i:s'));
                 $stmt->execute();
+                }
             } catch (\Throwable $e) {
-                @unlink($absPath);
+                @unlink($writePath);
+                if ($replaceRow === null) {
+                    @unlink($absPath);
+                }
                 throw $e;
             }
 
             $this->audit->log(
-                $state['actor'], 'file.upload', 'file', $fileId, $ip, 'ok'
+                $state['actor'],
+                $replaceRow !== null ? 'file.replace' : 'file.upload',
+                'file', $fileId, $ip, 'ok'
             );
             return [
                 'id' => $fileId,
@@ -372,6 +492,9 @@ final class FileService
                 'size_bytes' => $size,
                 'title' => $state['title'],
                 'expires_on' => $state['expires_on'],
+                'file_available' => true,
+                'file_missing' => false,
+                'replaced' => $replaceRow !== null,
             ];
         } catch (UploadRejected) {
             $this->audit->log(
@@ -433,12 +556,19 @@ final class FileService
             $this->audit->log($actorId, 'file.download', 'file', $fileIdHex, $ip, 'denied');
             throw new ForbiddenException('E_FORBIDDEN');
         }
+        if (!$this->blobAvailable($row)) {
+            $this->audit->log(
+                $actorId, 'file.download', 'file', $fileIdHex, $ip,
+                'denied'
+            );
+            throw new DomainException('E_FILE_MISSING');
+        }
         $absPath = $this->storageDir . '/' . $row['rel_path'];
         $realStorage = realpath($this->storageDir);
         $realFile = realpath($absPath);
         if ($realStorage === false || $realFile === false
             || !str_starts_with($realFile, $realStorage)) {
-            throw new DomainException('E_SERVER');
+            throw new DomainException('E_FILE_MISSING');
         }
         $dek = $this->fileCipher->unwrapDek(
             (string) $row['wrapped_dek'],
@@ -621,6 +751,42 @@ final class FileService
         return is_array($row) ? $row : null;
     }
 
+    /** @param array<string, mixed> $row */
+    public function blobAvailable(array $row): bool
+    {
+        $rel = (string) ($row['rel_path'] ?? '');
+        if ($rel === '' || str_contains($rel, '..')
+            || str_starts_with($rel, '/')) {
+            return false;
+        }
+        $realStorage = realpath($this->storageDir);
+        $realFile = realpath($this->storageDir . '/' . $rel);
+        return $realStorage !== false && $realFile !== false
+            && is_file($realFile)
+            && str_starts_with($realFile, $realStorage);
+    }
+
+    /** @param array<string, mixed> $row */
+    private function ownerPublicId(array $row): ?string
+    {
+        $query = match ((string) $row['owner_type']) {
+            'labour' =>
+                'SELECT public_id FROM labour WHERE id = :id',
+            'company' =>
+                'SELECT public_id FROM company WHERE id = :id',
+            default => null,
+        };
+        if ($query === null) {
+            return null;
+        }
+        $stmt = $this->db->prepare($query);
+        $stmt->bindValue(':id', (int) $row['owner_id'], PDO::PARAM_INT);
+        $stmt->execute();
+        $owner = $stmt->fetch();
+        return is_array($owner) && isset($owner['public_id'])
+            ? PublicId::binaryToHex((string) $owner['public_id']) : null;
+    }
+
     /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
@@ -640,6 +806,8 @@ final class FileService
             ),
             'expires_on' => $row['expires_on'],
             'created_at' => (string) $row['created_at'],
+            'file_available' => $this->blobAvailable($row),
+            'file_missing' => !$this->blobAvailable($row),
         ];
     }
 

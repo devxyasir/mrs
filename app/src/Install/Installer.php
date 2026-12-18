@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Mrs\Install;
 
+use Mrs\Crypto\CryptoException;
 use Mrs\Crypto\FieldCipher;
 use Mrs\Crypto\Kms;
 use Mrs\Crypto\Password;
@@ -233,7 +234,12 @@ final class Installer
                 $count->execute();
                 if ((int) $count->fetch()['c'] > 0) {
                     throw new InstallException(
-                        'database already contains users'
+                        'database already contains users. Do not '
+                        . 'fresh-install over it: use Recover '
+                        . 'existing database with the original '
+                        . 'master.key, or fresh-install into a NEW '
+                        . 'empty database and leave this old '
+                        . 'database untouched.'
                     );
                 }
                 throw new InstallException('database is not empty');
@@ -276,6 +282,26 @@ final class Installer
             );
             $audit->log($admin['id'], 'system.install', 'user',
                 $admin['public_id'], '127.0.0.1', 'ok');
+            // Decrypted-export password: store only the verifier.
+            if ($v['export_password'] !== '') {
+                $db->exec(
+                    'CREATE TABLE IF NOT EXISTS app_settings (
+                        setting_key VARCHAR(64) PRIMARY KEY,
+                        setting_value TEXT NOT NULL,
+                        updated_at DATETIME NULL)'
+                );
+                $stmt = $db->prepare(
+                    'INSERT INTO app_settings
+                     (setting_key, setting_value, updated_at)
+                     VALUES (:k, :v, :now)'
+                );
+                $stmt->execute([
+                    ':k' => 'export_password_hash',
+                    ':v' => $passwords->hashExport(
+                        $v['export_password']),
+                    ':now' => date('Y-m-d H:i:s'),
+                ]);
+            }
 
             // 5. Config file (0600, outside webroot).
             $local = [
@@ -382,6 +408,320 @@ final class Installer
     }
 
     /**
+     * Reconnect this code copy to an EXISTING MRS database after the
+     * files were replaced (for example a whole-folder overwrite on
+     * shared hosting). This is deliberately not an installer: it
+     * verifies the old database and the original master key, then
+     * writes only app/config/local.php + installed.lock and creates
+     * storage/tmp/quarantine if missing. It never runs schema
+     * creation, creates/resets an admin, generates/overwrites a
+     * secret, or deletes/truncates/drops a table or file. The normal
+     * additive SchemaUpgrade still runs later on app boot.
+     *
+     * @param array<string, mixed> $in db_*, origin, mode, base_path
+     * @return array<string, mixed>
+     */
+    public function recoverExisting(
+        array $in,
+        ?callable $pdoFactory = null
+    ): array {
+        if ($this->isInstalled()) {
+            throw new InstallException('already installed');
+        }
+        $v = $this->validateConnection($in);
+        if (!extension_loaded('sodium')
+            && !extension_loaded('openssl')) {
+            throw new InstallException(
+                'server requirement not met: ext-openssl (missing). '
+                . 'Encryption needs ext-openssl or ext-sodium; '
+                . 'enable one in hPanel PHP configuration, then '
+                . 'try again. No changes were made.'
+            );
+        }
+
+        $secretsDir = $this->configDir . '/secrets';
+        $masterPath = $secretsDir . '/master.key';
+        $signPath = $secretsDir . '/server_sign.key';
+        if (!is_file($masterPath)) {
+            throw new InstallException(
+                'original master.key is missing from '
+                . 'app/config/secrets/master.key. The old database '
+                . 'is encrypted with that key, so its data cannot '
+                . 'be read without it and no new key can replace '
+                . 'it. Restore the original master.key from a '
+                . 'backup/trash and try recovery again, or '
+                . 'fresh-install into a NEW empty database and '
+                . 'leave the old database untouched. No changes '
+                . 'were made.'
+            );
+        }
+        if ($v['mode'] !== 'shared' && !is_file($signPath)) {
+            throw new InstallException(
+                'server_sign.key is missing. Shared-hosting '
+                . 'recovery does not need it, but VPS/WebSocket '
+                . 'mode does. Restore the original '
+                . 'app/config/secrets/server_sign.key or choose '
+                . 'shared hosting. No changes were made.'
+            );
+        }
+        // A key restored through File Manager often lands 0644; the
+        // runtime refuses group/other-readable keys. Tighten the
+        // existing file's permissions without changing its bytes.
+        @chmod($masterPath, 0600);
+        if (is_file($signPath)) {
+            @chmod($signPath, 0600);
+        }
+        try {
+            $kms = Kms::fromFile($masterPath);
+        } catch (CryptoException) {
+            throw new InstallException(
+                'app/config/secrets/master.key is not a valid '
+                . 'original MRS master key. Restore the original '
+                . '32-byte master.key from a backup/trash; a new '
+                . 'key cannot decrypt the old database. Or '
+                . 'fresh-install into a NEW empty database and '
+                . 'leave the old database untouched. No changes '
+                . 'were made.'
+            );
+        }
+
+        $factory = $pdoFactory ?? static fn (array $cfg, bool $withDb): PDO =>
+            self::connect($cfg, $withDb);
+        $db = null;
+        foreach (Db::candidateHosts($v['db']['host']) as $host) {
+            $cfg = $v['db'];
+            $cfg['host'] = $host;
+            try {
+                $db = $factory($cfg, true);
+                $v['db'] = $cfg;
+                break;
+            } catch (\Throwable) {
+                $db = null;
+            }
+        }
+        if ($db === null) {
+            throw new InstallException(
+                'could not connect to the existing database. '
+                . 'Check the database name, user, password and '
+                . 'MySQL hostname in hPanel, then try recovery '
+                . 'again. No changes were made.'
+            );
+        }
+
+        try {
+            $required = [
+                'users', 'sessions', 'ws_tickets', 'enrolment_tokens',
+                'auth_throttle', 'labour', 'labour_name_tokens',
+                'payments', 'company', 'files', 'audit_log',
+                'audit_chain_head',
+            ];
+            $missingTables = [];
+            foreach ($required as $table) {
+                if (!$this->tableExists($db, $table)) {
+                    $missingTables[] = $table;
+                }
+            }
+            if ($missingTables !== []) {
+                throw new InstallException(
+                    'this database is not a complete existing MRS '
+                    . 'database (missing tables: '
+                    . implode(', ', $missingTables) . '). If it '
+                    . 'is empty/new, use Fresh install instead. '
+                    . 'No changes were made.'
+                );
+            }
+            $userCount = $this->countRows($db, 'users');
+            if ($userCount < 1) {
+                throw new InstallException(
+                    'this database has no MRS users, so there is '
+                    . 'no existing installation to recover. Use '
+                    . 'Fresh install for a new empty database. '
+                    . 'No changes were made.'
+                );
+            }
+            $this->verifyMasterKey($db, $kms);
+            $counts = [
+                'users' => $userCount,
+                'labour' => $this->countRows($db, 'labour'),
+                'payments' => $this->countRows($db, 'payments'),
+                'documents' => $this->countRows($db, 'files'),
+            ];
+            $missingDocuments = $this->countMissingDocuments($db);
+        } catch (InstallException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new InstallException(
+                self::failureCategory($e) . ' No changes were made.'
+            );
+        }
+
+        $warnings = [];
+        if ($v['mode'] === 'shared' && !is_file($signPath)) {
+            $warnings[] = 'server_sign.key was not found. Shared '
+                . 'hosting does not need it, so recovery continued '
+                . 'without creating a replacement secret.';
+        }
+        if ($missingDocuments > 0) {
+            $warnings[] = $missingDocuments . ' document record(s) '
+                . 'have no stored file. Sign in with the old '
+                . 'account and use Re-upload on each Missing file '
+                . 'card; the database records stay in place.';
+        }
+
+        $createdFiles = [];
+        $createdDirs = [];
+        try {
+            foreach (['storage', 'tmp', 'quarantine'] as $dir) {
+                $path = $this->root . '/' . $dir;
+                if (!is_dir($path)) {
+                    if (!mkdir($path, 0700, true)) {
+                        throw new InstallException(
+                            'cannot create directory'
+                        );
+                    }
+                    $createdDirs[] = $path;
+                }
+            }
+            $local = [
+                'db_host' => $v['db']['host'],
+                'db_port' => (string) $v['db']['port'],
+                'db_socket' => $v['db']['socket'],
+                'db_name' => $v['db']['dbname'],
+                'db_user' => $v['db']['username'],
+                'db_pass' => $v['db']['password'],
+                'master_key_file' => $masterPath,
+                // Shared mode safely ignores a missing sign key;
+                // config.php treats '' as not configured.
+                'sign_key_file' => is_file($signPath) ? $signPath : '',
+                'origin' => $v['origin'],
+                'mode' => $v['mode'],
+                'base_path' => $v['base_path'],
+                'storage_dir' => $this->root . '/storage',
+                'tmp_dir' => $this->root . '/tmp',
+                'quarantine_dir' => $this->root . '/quarantine',
+            ];
+            $php = "<?php\ndeclare(strict_types=1);\n"
+                . "// Written by MRS existing-database recovery. "
+                . "Contains the DB\n"
+                . "// password: keep 0600, never commit or share.\n"
+                . 'return ' . var_export($local, true) . ";\n";
+            $this->writeFile(
+                $this->configDir . '/local.php', $php, 0600, $createdFiles
+            );
+            $this->writeFile(
+                $this->lockPath(),
+                'recovered existing database '
+                    . date('Y-m-d H:i:s') . "\n",
+                0600,
+                $createdFiles
+            );
+        } catch (\Throwable $e) {
+            foreach (array_reverse($createdFiles) as $file) {
+                @unlink($file);
+            }
+            foreach (array_reverse($createdDirs) as $dir) {
+                @rmdir($dir);
+            }
+            if ($e instanceof InstallException) {
+                throw $e;
+            }
+            throw new InstallException(
+                'recovery could not write the local config. '
+                . 'Check app/config is writable, then try again. '
+                . 'The old database was not changed.'
+            );
+        }
+
+        return [
+            'recovered' => true,
+            'origin' => $v['origin'],
+            'mode' => $v['mode'],
+            'db_host_used' => $v['db']['host'],
+            'counts' => $counts,
+            'missing_documents' => $missingDocuments,
+            'warnings' => $warnings,
+        ];
+    }
+
+    private function countRows(PDO $db, string $table): int
+    {
+        // Fixed internal queries only.
+        $query = match ($table) {
+            'users' => 'SELECT COUNT(*) AS c FROM users',
+            'labour' => 'SELECT COUNT(*) AS c FROM labour',
+            'payments' => 'SELECT COUNT(*) AS c FROM payments',
+            'files' => 'SELECT COUNT(*) AS c FROM files',
+            default => throw new InstallException('bad table'),
+        };
+        $stmt = $db->prepare($query);
+        $stmt->execute();
+        return (int) ($stmt->fetch()['c'] ?? 0);
+    }
+
+    private function verifyMasterKey(PDO $db, Kms $kms): void
+    {
+        $stmt = $db->prepare(
+            'SELECT public_id, totp_secret_enc, recovery_hashes_enc, '
+            . 'key_version FROM users '
+            . "ORDER BY CASE WHEN role = 'admin' THEN 0 ELSE 1 END, "
+            . "CASE WHEN status = 'active' THEN 0 ELSE 1 END, id ASC "
+            . 'LIMIT 5'
+        );
+        $stmt->execute();
+        $fields = new FieldCipher($kms);
+        foreach ($stmt->fetchAll() as $row) {
+            if ((int) $row['key_version'] !== $kms->currentVersion()) {
+                continue;
+            }
+            $publicId = PublicId::binaryToHex((string) $row['public_id']);
+            foreach (['totp_secret_enc', 'recovery_hashes_enc'] as $col) {
+                if (!isset($row[$col]) || (string) $row[$col] === '') {
+                    continue;
+                }
+                try {
+                    $fields->decrypt(
+                        (string) $row[$col],
+                        FieldCipher::aad('users', $col, $publicId),
+                        (int) $row['key_version']
+                    );
+                    return;
+                } catch (\Throwable) {
+                    // Try the next encrypted field/user.
+                }
+            }
+        }
+        throw new InstallException(
+            'the master.key on this server cannot decrypt the '
+            . 'existing database. Restore the ORIGINAL '
+            . 'app/config/secrets/master.key from a backup/trash; '
+            . 'without it the old encrypted data cannot be read '
+            . 'and a new key will not help. If the original key '
+            . 'is gone, fresh-install into a NEW empty database '
+            . 'and leave the old database untouched. No changes '
+            . 'were made.'
+        );
+    }
+
+    private function countMissingDocuments(PDO $db): int
+    {
+        $stmt = $db->prepare(
+            'SELECT rel_path FROM files WHERE deleted_at IS NULL'
+        );
+        $stmt->execute();
+        $missing = 0;
+        $storage = $this->root . '/storage';
+        foreach ($stmt->fetchAll() as $row) {
+            $rel = (string) ($row['rel_path'] ?? '');
+            if ($rel === '' || str_contains($rel, '..')
+                || str_starts_with($rel, '/')
+                || !is_file($storage . '/' . $rel)) {
+                $missing++;
+            }
+        }
+        return $missing;
+    }
+
+    /**
      * Map an internal failure to a safe, diagnosable category for
      * the install screen. No credentials, paths or raw driver text.
      */
@@ -433,8 +773,57 @@ final class Installer
     }
 
     /** @param array<string, mixed> $in @return array<string, mixed> */
+    /** @param array<string, mixed> $in @return array<string, mixed> */
     private function validate(array $in): array
     {
+        $v = $this->validateConnection($in, 'vps');
+        $str = static fn (string $key): string =>
+            is_string($in[$key] ?? null) ? trim($in[$key]) : '';
+        $username = $str('admin_username');
+        if (preg_match('/^[a-z0-9._-]{3,40}$/', $username) !== 1) {
+            throw new InstallException(
+                'admin username: 3-40 chars, a-z 0-9 . _ -'
+            );
+        }
+        $password = is_string($in['admin_password'] ?? null)
+            ? $in['admin_password'] : '';
+        $confirm = is_string($in['admin_password_confirm'] ?? null)
+            ? $in['admin_password_confirm'] : '';
+        if (!hash_equals($password, $confirm)) {
+            throw new InstallException('admin passwords do not match');
+        }
+        if (mb_strlen($password) < Password::MIN_LENGTH) {
+            throw new InstallException(
+                'admin password must be at least '
+                . Password::MIN_LENGTH . ' characters'
+            );
+        }
+        $v['create_database'] =
+            ($in['create_database'] ?? false) === true;
+        $v['admin_username'] = $username;
+        $v['admin_password'] = $password;
+        $exportPassword = is_string($in['export_password'] ?? null)
+            ? $in['export_password'] : '';
+        if ($exportPassword !== ''
+            && mb_strlen($exportPassword, 'UTF-8') < 8) {
+            throw new InstallException(
+                'database export password must be at least '
+                . '8 characters');
+        }
+        $v['export_password'] = $exportPassword;
+        return $v;
+    }
+
+    /**
+     * Database/origin/mode validation shared by fresh install and
+     * existing-database recovery. Recovery defaults to shared
+     * hosting and never asks for a new admin.
+     * @param array<string, mixed> $in @return array<string, mixed>
+     */
+    private function validateConnection(
+        array $in,
+        string $defaultMode = 'shared'
+    ): array {
         $str = static fn (string $key): string =>
             is_string($in[$key] ?? null) ? trim($in[$key]) : '';
         $dbName = $str('db_name');
@@ -460,25 +849,6 @@ final class Installer
         if ($socket !== '' && !str_starts_with($socket, '/')) {
             throw new InstallException('invalid database socket path');
         }
-        $username = $str('admin_username');
-        if (preg_match('/^[a-z0-9._-]{3,40}$/', $username) !== 1) {
-            throw new InstallException(
-                'admin username: 3-40 chars, a-z 0-9 . _ -'
-            );
-        }
-        $password = is_string($in['admin_password'] ?? null)
-            ? $in['admin_password'] : '';
-        $confirm = is_string($in['admin_password_confirm'] ?? null)
-            ? $in['admin_password_confirm'] : '';
-        if (!hash_equals($password, $confirm)) {
-            throw new InstallException('admin passwords do not match');
-        }
-        if (mb_strlen($password) < Password::MIN_LENGTH) {
-            throw new InstallException(
-                'admin password must be at least '
-                . Password::MIN_LENGTH . ' characters'
-            );
-        }
         $origin = rtrim($str('origin'), '/');
         $isLocal = preg_match(
             '#^http://(localhost|127\.0\.0\.1)(:[0-9]+)?'
@@ -494,7 +864,9 @@ final class Installer
                 . 'https://example.com/mrs'
             );
         }
-        $mode = $str('mode') === 'shared' ? 'shared' : 'vps';
+        $modeInput = $str('mode');
+        $mode = $modeInput === 'vps' ? 'vps'
+            : ($modeInput === 'shared' ? 'shared' : $defaultMode);
         $basePath = $str('base_path');
         if ($basePath !== ''
             && preg_match('#^/[A-Za-z0-9._~/-]+$#', $basePath) !== 1) {
@@ -509,9 +881,6 @@ final class Installer
                 'username' => $dbUser,
                 'password' => $dbPass,
             ],
-            'create_database' => ($in['create_database'] ?? false) === true,
-            'admin_username' => $username,
-            'admin_password' => $password,
             'origin' => $origin,
             'mode' => $mode,
             'base_path' => rtrim($basePath, '/'),

@@ -62,6 +62,9 @@ final class Rbac
         'user.disable' => ['admin'],
         'user.reset' => ['admin'],
         'audit.list' => ['admin'],
+        'settings.export.status' => ['admin'],
+        'settings.export.password' => ['admin'],
+        'settings.export.sql' => ['admin'],
         // Print reports: every role may generate; the report
         // service narrows by kind/role (payment reports are
         // finance-roles only, viewer lists carry no payments).

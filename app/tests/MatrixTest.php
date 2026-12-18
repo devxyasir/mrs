@@ -41,6 +41,9 @@ $expected = [
     'user.reset' => ['admin'],
     'audit.list' => ['admin'],
     'report.generate' => ['admin', 'manager', 'accountant', 'viewer'],
+    'settings.export.status' => ['admin'],
+    'settings.export.password' => ['admin'],
+    'settings.export.sql' => ['admin'],
 ];
 $matrixOk = true;
 foreach ($expected as $action => $roles) {

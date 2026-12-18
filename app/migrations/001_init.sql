@@ -172,3 +172,9 @@ CREATE TABLE audit_chain_head (
   last_hash BINARY(32) NOT NULL
 ) ENGINE=InnoDB;
 INSERT INTO audit_chain_head (id, last_hash) VALUES (1, UNHEX(REPEAT('00', 32)));
+
+CREATE TABLE app_settings (
+  setting_key VARCHAR(64) PRIMARY KEY,
+  setting_value TEXT NOT NULL,
+  updated_at DATETIME NULL
+) ENGINE=InnoDB;

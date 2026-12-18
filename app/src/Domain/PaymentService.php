@@ -562,14 +562,17 @@ final class PaymentService
         $publicId = PublicId::binaryToHex((string) $row['public_id']);
         $kv = (int) $row['key_version'];
         $proofId = null;
+        $proofAvailable = null;
         if ($row['proof_file_id'] !== null) {
             $stmt = $this->db->prepare(
-                'SELECT public_id FROM files WHERE id = :id'
+                'SELECT * FROM files WHERE id = :id'
             );
             $stmt->execute([':id' => (int) $row['proof_file_id']]);
             $file = $stmt->fetch();
             if (is_array($file)) {
                 $proofId = PublicId::binaryToHex((string) $file['public_id']);
+                $proofAvailable = $file['deleted_at'] === null
+                    && $this->files->blobAvailable($file);
             }
         }
         return [
@@ -586,6 +589,8 @@ final class PaymentService
                 $kv
             ),
             'proof_file_id' => $proofId,
+            'proof_file_available' => $proofAvailable,
+            'proof_file_missing' => $proofAvailable === false,
             'status' => (string) $row['status'],
             'void_reason' => $row['void_reason_enc'] === null ? null
                 : $this->fields->decrypt(

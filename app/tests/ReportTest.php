@@ -113,6 +113,8 @@ $repDoc->bindValue(':rel', 'labour/rep-doc.bin');
 Db::bindBlob($repDoc, ':dek', random_bytes(48));
 $repDoc->bindValue(':now', date('Y-m-d H:i:s'));
 $repDoc->execute();
+@mkdir($base . '/storage/labour', 0700, true);
+file_put_contents($base . '/storage/labour/rep-doc.bin', 'ciphertext');
 
 $repGroup = static function (array $report, string $companyId): ?array {
     foreach ($report['companies'] as $group) {

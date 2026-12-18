@@ -83,6 +83,29 @@ final class Password
         return password_verify($this->preHash($password, $keyVersion), $hash);
     }
 
+    /**
+     * Export-password verifier: same pepper + Argon2id, shorter
+     * minimum (8) because it is a second factor beside the admin
+     * password, not a login credential. Only the hash is stored.
+     */
+    public function hashExport(string $password): string
+    {
+        if (mb_strlen($password, 'UTF-8') < 8) {
+            throw new CryptoException('export password too short');
+        }
+        $hash = password_hash(
+            $this->preHash($password), PASSWORD_ARGON2ID, self::OPTIONS);
+        if (!is_string($hash) || $hash === '') {
+            throw new CryptoException('password hashing failed');
+        }
+        return $hash;
+    }
+
+    public function verifyExport(string $password, string $hash): bool
+    {
+        return password_verify($this->preHash($password), $hash);
+    }
+
     public function needsRehash(string $hash): bool
     {
         return password_needs_rehash($hash, PASSWORD_ARGON2ID, self::OPTIONS);
