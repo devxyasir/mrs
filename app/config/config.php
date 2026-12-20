@@ -55,6 +55,8 @@ return static function (): ?array {
         'tmp_dir' => $get('MRS_TMP_DIR', 'tmp_dir') ?? $root . '/tmp',
         'quarantine_dir' => $get('MRS_QUARANTINE_DIR', 'quarantine_dir')
             ?? $root . '/quarantine',
+        'backup_dir' => $get('MRS_BACKUP_DIR', 'backup_dir')
+            ?? $root . '/backups',
         // 'shared' = Hostinger-style shared hosting (HTTP API,
         // built-in upload checks); anything else = VPS SPEC stack.
         'mode' => ($get('MRS_MODE', 'mode') === 'shared')

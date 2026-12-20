@@ -181,36 +181,56 @@ export async function uploadFile(ownerType, ownerId, docType, file,
     title,
     replace_file_id: replaceFileId,
   });
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const totalChunks = Math.max(1, Math.ceil(bytes.length / 65536));
-  let index = 0;
-  for (let offset = 0; offset < bytes.length; offset += 65536) {
-    const chunk = bytes.subarray(offset, offset + 65536);
-    if (transport === 'http') {
-      // Retry rate-limit responses with backoff instead of
-      // failing a large upload halfway through.
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await httpRequest('file.upload.chunk', {
-            upload_id: begin.upload_id,
-            index,
-            data_b64: bytesToB64(chunk),
-          });
-          break;
-        } catch (error) {
-          if (error.message !== 'E_RATE' || attempt >= 20) throw error;
-          await new Promise((resolve) =>
-            setTimeout(resolve, 250 * (attempt + 1)));
+  // Any failure after begin must abandon the server-side upload
+  // state; otherwise it blocks the next upload from this session.
+  const abort = async () => {
+    try {
+      await request('file.upload.abort',
+        { upload_id: begin.upload_id });
+    } catch { /* server also supersedes stale state on begin */ }
+  };
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const totalChunks = Math.max(1, Math.ceil(bytes.length / 65536));
+    let index = 0;
+    for (let offset = 0; offset < bytes.length; offset += 65536) {
+      const chunk = bytes.subarray(offset, offset + 65536);
+      if (transport === 'http') {
+        // Retry transient failures (rate limit, server hiccup,
+        // dropped connection) with backoff. Chunk upload is
+        // idempotent server-side, so retrying a chunk whose
+        // response was lost is safe.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await httpRequest('file.upload.chunk', {
+              upload_id: begin.upload_id,
+              index,
+              data_b64: bytesToB64(chunk),
+            });
+            break;
+          } catch (error) {
+            const transient = error.message === 'E_RATE'
+              || error.message === 'E_SERVER'
+              || error instanceof TypeError;
+            if (!transient || attempt >= 8) throw error;
+            await new Promise((resolve) =>
+              setTimeout(resolve, 300 * (attempt + 1)));
+          }
         }
+      } else {
+        await session.sendFileChunk(
+          hexToBytes(begin.upload_id), index, chunk);
       }
-    } else {
-      await session.sendFileChunk(hexToBytes(begin.upload_id), index, chunk);
+      index += 1;
+      if (onProgress) onProgress(index / totalChunks);
     }
-    index += 1;
-    if (onProgress) onProgress(index / totalChunks);
+    if (onProgress && index === 0) onProgress(1);
+    return await request('file.upload.end',
+      { upload_id: begin.upload_id });
+  } catch (error) {
+    await abort();
+    throw error;
   }
-  if (onProgress && index === 0) onProgress(1);
-  return request('file.upload.end', { upload_id: begin.upload_id });
 }
 
 /** Download: WS encrypted chunks, or HTTP metadata + base64 chunks. */

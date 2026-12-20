@@ -19,8 +19,33 @@ final class DashboardStats
             'company_id' => ['type' => 'id', 'nullable' => true,
                 'optional' => true],
         ])->validate($raw);
-        return $ctx->services->dashboard->stats(
+        // Weekly plain backup trigger: shared hosting has no
+        // guaranteed cron, so an admin dashboard load creates
+        // the backup when the last one is over 7 days old.
+        // Best-effort: a backup failure never breaks the
+        // dashboard.
+        if ($ctx->role() === 'admin'
+            && $ctx->services->backups !== null) {
+            try {
+                $ctx->services->backups->runIfDue(
+                    $ctx->userId(), $ctx->ip, 'weekly'
+                );
+            } catch (\Throwable) {
+                // surfaced in Settings backup status instead
+            }
+        }
+        $stats = $ctx->services->dashboard->stats(
             $ctx->role(), $in['company_id'] ?? null
         );
+        if ($ctx->role() === 'admin'
+            && $ctx->services->backups !== null) {
+            try {
+                $stats['backup'] =
+                    $ctx->services->backups->status();
+            } catch (\Throwable) {
+                $stats['backup'] = null;
+            }
+        }
+        return $stats;
     }
 }

@@ -16,6 +16,7 @@ final class Services
         public ?ReportService $reports = null,
         public ?ExportService $export = null,
         public ?ImportService $import = null,
+        public ?BackupService $backups = null,
     ) {
     }
 }

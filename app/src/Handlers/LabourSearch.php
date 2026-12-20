@@ -16,7 +16,7 @@ final class LabourSearch
     {
         Rbac::assert($ctx->role(), self::ACTION);
         $in = Schema::make([
-            'mode' => ['type' => 'enum', 'values' => ['id', 'name', 'words', 'contact']],
+            'mode' => ['type' => 'enum', 'values' => ['smart', 'id', 'name', 'words', 'contact']],
             'term' => ['type' => 'search'],
             'company_id' => ['type' => 'id', 'nullable' => true,
                 'optional' => true],

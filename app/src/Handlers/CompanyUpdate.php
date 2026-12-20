@@ -17,8 +17,9 @@ final class CompanyUpdate
         Rbac::assert($ctx->role(), self::ACTION);
         $in = Schema::make([
             'id' => ['type' => 'id', 'nullable' => true, 'optional' => true],
-            'name' => ['type' => 'name'],
-            'owner_name' => ['type' => 'name'],
+            'name' => ['type' => 'string', 'min' => 2, 'max' => 100],
+            'owner_name' => ['type' => 'name', 'nullable' => true,
+                        'optional' => true],
             'phone' => ['type' => 'string', 'min' => 3, 'max' => 30,
                         'nullable' => true, 'optional' => true],
             'address' => ['type' => 'string', 'min' => 3, 'max' => 200,
@@ -30,7 +31,7 @@ final class CompanyUpdate
         ])->validate($raw);
         $id = $ctx->services->company->update($in['id'] ?? null, [
             'name' => $in['name'],
-            'owner_name' => $in['owner_name'],
+            'owner_name' => $in['owner_name'] ?? '',
             'phone' => $in['phone'] ?? null,
             'address' => $in['address'] ?? null,
             'licence_no' => $in['licence_no'] ?? null,

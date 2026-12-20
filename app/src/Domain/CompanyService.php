@@ -548,7 +548,7 @@ final class CompanyService
             FieldCipher::aad('company', 'name_enc', $publicId)
         ));
         Db::bindBlob($stmt, ':owner', $this->fields->encrypt(
-            $in['owner_name'],
+            (string) ($in['owner_name'] ?? ''),
             FieldCipher::aad('company', 'owner_name_enc', $publicId)
         ));
         Db::bindBlob($stmt, ':extra', $this->fields->encrypt(

@@ -62,7 +62,7 @@ final class LabourService
             $stmt->bindValue(':now_b', $now);
             $stmt->execute();
             $id = (int) $this->db->lastInsertId();
-            $this->replaceTokens($id, $in['full_name']);
+            $this->replaceTokens($id, $in);
             $this->db->commit();
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {
@@ -182,6 +182,15 @@ final class LabourService
                 'DELETE FROM labour_name_tokens WHERE labour_id = :id'
             );
             $delTokens->execute([':id' => $labourId]);
+            try {
+                $delSearch = $this->db->prepare(
+                    'DELETE FROM labour_search_tokens
+                     WHERE labour_id = :id'
+                );
+                $delSearch->execute([':id' => $labourId]);
+            } catch (\Throwable) {
+                // table arrives via SchemaUpgrade
+            }
             $delLabour = $this->db->prepare(
                 'DELETE FROM labour WHERE id = :id'
             );
@@ -254,7 +263,7 @@ final class LabourService
             $stmt->bindValue(':now', date('Y-m-d H:i:s'));
             $stmt->bindValue(':id', (int) $row['id'], PDO::PARAM_INT);
             $stmt->execute();
-            $this->replaceTokens((int) $row['id'], $in['full_name']);
+            $this->replaceTokens((int) $row['id'], $in);
             $this->db->commit();
         } catch (\Throwable $e) {
             if ($this->db->inTransaction()) {
@@ -448,6 +457,8 @@ final class LabourService
                     $rows[] = $row;
                 }
             }
+        } elseif ($mode === 'smart') {
+            $rows = $this->smartSearch($term);
         } else {
             throw new DomainException('E_VALIDATION');
         }
@@ -460,6 +471,140 @@ final class LabourService
             ));
         }
         return array_map(fn (array $row): array => $this->decryptRow($row), $rows);
+    }
+
+    /**
+     * Live word-by-word search: each typed word must prefix-match
+     * a name/site/country word, passport, EID, contact or company
+     * name word (AND across words). Prefix blind indexes only;
+     * company names are few, so they are matched after decrypt.
+     * @return list<array<string, mixed>> raw labour rows
+     */
+    private function smartSearch(string $term): array
+    {
+        $words = array_values(array_filter(
+            preg_split('/\s+/u', trim($term)) ?: []
+        ));
+        if ($words === []) {
+            return [];
+        }
+        $this->backfillSearchTokens();
+        // Company name word-prefix -> company internal ids.
+        $companyWords = [];
+        try {
+            $stmt = $this->db->prepare(
+                'SELECT id, public_id, name_enc, key_version
+                 FROM company WHERE archived_at IS NULL'
+            );
+            $stmt->execute();
+            foreach ($stmt->fetchAll() as $company) {
+                $publicHex = PublicId::binaryToHex(
+                    (string) $company['public_id']
+                );
+                try {
+                    $name = $this->fields->decrypt(
+                        (string) $company['name_enc'],
+                        FieldCipher::aad(
+                            'company', 'name_enc', $publicHex
+                        ),
+                        (int) $company['key_version']
+                    );
+                } catch (\Throwable) {
+                    continue;
+                }
+                $companyWords[(int) $company['id']] = explode(
+                    ' ', BlindIndex::normalizeText($name)
+                );
+            }
+        } catch (\Throwable) {
+            $companyWords = [];
+        }
+
+        $ids = null;
+        foreach ($words as $word) {
+            $found = [];
+            $candidates = [
+                $this->index->indexText($word),
+                $this->index->indexId($word),
+                $this->index->indexPhone($word),
+            ];
+            foreach ($candidates as $idx) {
+                try {
+                    $stmt = $this->db->prepare(
+                        'SELECT labour_id FROM labour_search_tokens
+                         WHERE token_idx = :idx'
+                    );
+                    Db::bindBlob($stmt, ':idx', $idx);
+                    $stmt->execute();
+                    foreach ($stmt->fetchAll() as $row) {
+                        $found[(int) $row['labour_id']] = true;
+                    }
+                } catch (\Throwable) {
+                    break;
+                }
+            }
+            // Exact indexes too (full passport/EID/contact/name).
+            $exact = $this->db->prepare(
+                'SELECT id FROM labour WHERE deleted_at IS NULL
+                   AND (passport_idx = :a OR eid_idx = :b
+                        OR contact1_idx = :c OR contact2_idx = :d
+                        OR name_full_idx = :e OR site_idx = :f)'
+            );
+            Db::bindBlob($exact, ':a', $this->index->indexId($word));
+            Db::bindBlob($exact, ':b', $this->index->indexId($word));
+            Db::bindBlob($exact, ':c', $this->index->indexPhone($word));
+            Db::bindBlob($exact, ':d', $this->index->indexPhone($word));
+            Db::bindBlob($exact, ':e', $this->index->indexText($word));
+            Db::bindBlob($exact, ':f', $this->index->indexText($word));
+            $exact->execute();
+            foreach ($exact->fetchAll() as $row) {
+                $found[(int) $row['id']] = true;
+            }
+            // Company name prefix match.
+            $needle = BlindIndex::normalizeText($word);
+            if (mb_strlen($needle, 'UTF-8') >= 2) {
+                foreach ($companyWords as $companyId => $cWords) {
+                    foreach ($cWords as $cWord) {
+                        if (str_starts_with($cWord, $needle)) {
+                            $stmt = $this->db->prepare(
+                                'SELECT id FROM labour
+                                 WHERE company_id = :cid
+                                   AND deleted_at IS NULL'
+                            );
+                            $stmt->execute([':cid' => $companyId]);
+                            foreach ($stmt->fetchAll() as $row) {
+                                $found[(int) $row['id']] = true;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            $foundIds = array_keys($found);
+            $ids = $ids === null
+                ? $foundIds
+                : array_values(array_intersect($ids, $foundIds));
+            if ($ids === []) {
+                return [];
+            }
+        }
+        $rows = [];
+        foreach (array_slice($ids ?? [], 0, 50) as $id) {
+            $stmt = $this->db->prepare(
+                'SELECT l.*, c.public_id AS company_public_id,
+                        c.name_enc AS company_name_enc,
+                        c.key_version AS company_key_version
+                 FROM labour l
+                 LEFT JOIN company c ON c.id = l.company_id
+                 WHERE l.id = :id AND l.deleted_at IS NULL'
+            );
+            $stmt->execute([':id' => $id]);
+            $row = $stmt->fetch();
+            if (is_array($row)) {
+                $rows[] = $row;
+            }
+        }
+        return $rows;
     }
 
     /**
@@ -548,7 +693,8 @@ final class LabourService
             $contact2 === null ? null : $this->index->indexPhone($contact2));
     }
 
-    private function replaceTokens(int $labourId, string $fullName): void
+    /** @param array<string, mixed> $in labour fields */
+    private function replaceTokens(int $labourId, array $in): void
     {
         $delete = $this->db->prepare(
             'DELETE FROM labour_name_tokens WHERE labour_id = :id'
@@ -558,10 +704,77 @@ final class LabourService
             'INSERT INTO labour_name_tokens (labour_id, token_idx)
              VALUES (:id, :idx)'
         );
-        foreach ($this->index->nameTokenIndexes($fullName) as $idx) {
+        foreach ($this->index->nameTokenIndexes(
+            (string) $in['full_name']
+        ) as $idx) {
             $insert->bindValue(':id', $labourId, PDO::PARAM_INT);
             Db::bindBlob($insert, ':idx', $idx);
             $insert->execute();
+        }
+        $this->replaceSearchTokens($labourId, $in);
+    }
+
+    /** @param array<string, mixed> $in labour fields */
+    private function replaceSearchTokens(
+        int $labourId,
+        array $in
+    ): void {
+        try {
+            $delete = $this->db->prepare(
+                'DELETE FROM labour_search_tokens
+                 WHERE labour_id = :id'
+            );
+            $delete->execute([':id' => $labourId]);
+            $insert = $this->db->prepare(
+                'INSERT INTO labour_search_tokens
+                    (labour_id, token_idx) VALUES (:id, :idx)'
+            );
+            foreach ($this->index->searchTokenIndexes($in) as $idx) {
+                $insert->bindValue(':id', $labourId, PDO::PARAM_INT);
+                Db::bindBlob($insert, ':idx', $idx);
+                $insert->execute();
+            }
+        } catch (\Throwable) {
+            // Table arrives via SchemaUpgrade on boot; a save must
+            // never fail because the search index is not there yet.
+            // Smart search backfills lazily.
+        }
+    }
+
+    /**
+     * Backfill prefix tokens for labour saved before live
+     * search existed. Runs on smart search; decrypts only rows
+     * with no tokens yet, then never again for those rows.
+     */
+    private function backfillSearchTokens(): void
+    {
+        try {
+            $stmt = $this->db->prepare(
+                'SELECT l.* FROM labour l
+                 WHERE l.deleted_at IS NULL AND NOT EXISTS (
+                     SELECT 1 FROM labour_search_tokens t
+                     WHERE t.labour_id = l.id)
+                 LIMIT 500'
+            );
+            $stmt->execute();
+            foreach ($stmt->fetchAll() as $row) {
+                $record = $this->decryptRow($row + [
+                    'company_public_id' => null,
+                    'company_name_enc' => null,
+                    'company_key_version' => $row['key_version'],
+                ]);
+                $this->replaceSearchTokens((int) $row['id'], [
+                    'full_name' => $record['full_name'],
+                    'site' => $record['site'],
+                    'country' => $record['country'],
+                    'passport' => $record['passport'],
+                    'eid' => $record['eid'],
+                    'contact1' => $record['contact1'],
+                    'contact2' => $record['contact2'],
+                ]);
+            }
+        } catch (\Throwable) {
+            // Search still works on exact indexes below.
         }
     }
 

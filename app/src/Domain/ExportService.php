@@ -235,6 +235,18 @@ final class ExportService
         return $out;
     }
 
+    /**
+     * Decrypted SQL for the server-side weekly backup. System
+     * initiated (no password prompt possible); the backup file
+     * itself is protected by folder deny rules + 0600, and
+     * downloading/deleting it in Settings requires both
+     * passwords. Same format/exclusions as the manual export.
+     */
+    public function decryptedSqlForBackup(): string
+    {
+        return $this->buildSql();
+    }
+
     private function buildSql(): string
     {
         $out = "-- Manpower Records System decrypted export\n"

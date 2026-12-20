@@ -78,6 +78,24 @@ final class SchemaUpgrade
                 setting_value TEXT NOT NULL,
                 updated_at DATETIME NULL)'
         );
+        // Live-search prefix tokens (additive; backfilled lazily
+        // by LabourService on first smart search / save).
+        $db->exec($driver === 'mysql'
+            ? 'CREATE TABLE IF NOT EXISTS labour_search_tokens (
+                labour_id BIGINT UNSIGNED NOT NULL,
+                token_idx BINARY(32) NOT NULL,
+                PRIMARY KEY (labour_id, token_idx),
+                INDEX idx_search_token (token_idx)) ENGINE=InnoDB'
+            : 'CREATE TABLE IF NOT EXISTS labour_search_tokens (
+                labour_id INTEGER NOT NULL,
+                token_idx BLOB NOT NULL,
+                PRIMARY KEY (labour_id, token_idx))');
+        if ($driver !== 'mysql') {
+            $db->exec(
+                'CREATE INDEX IF NOT EXISTS idx_search_token'
+                . ' ON labour_search_tokens (token_idx)'
+            );
+        }
         $companyCols = self::columns($db, $driver, 'company');
         $labourCols = self::columns($db, $driver, 'labour');
         if ($companyCols === [] || $labourCols === []) {

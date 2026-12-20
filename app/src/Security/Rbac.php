@@ -54,6 +54,7 @@ final class Rbac
         'file.upload.begin' => ['admin', 'manager', 'accountant'],
         'file.upload.chunk' => ['admin', 'manager', 'accountant'],
         'file.upload.end' => ['admin', 'manager', 'accountant'],
+        'file.upload.abort' => ['admin', 'manager', 'accountant'],
         'file.list' => ['admin', 'manager', 'accountant', 'viewer'],
         'file.download' => ['admin', 'manager', 'accountant', 'viewer'],
         'file.delete' => ['admin', 'manager'],
@@ -66,6 +67,11 @@ final class Rbac
         'settings.export.password' => ['admin'],
         'settings.export.sql' => ['admin'],
         'settings.import.sql' => ['admin'],
+        'settings.backup.status' => ['admin'],
+        'settings.backup.create' => ['admin'],
+        'settings.backup.download' => ['admin'],
+        'settings.backup.delete' => ['admin'],
+        'settings.backup.cron_token' => ['admin'],
         // Print reports: every role may generate; the report
         // service narrows by kind/role (payment reports are
         // finance-roles only, viewer lists carry no payments).

@@ -104,6 +104,56 @@ final class BlindIndex
         return array_values($out);
     }
 
+    /**
+     * Prefix blind indexes for live word-by-word search: every
+     * prefix (min 2 chars for words, min 3 for IDs/phones) of
+     * name/site/country words, passport, EID and contacts, each
+     * HMACed with the same purpose key as the exact indexes.
+     * Typing "ahm kha" then matches Ahmed Khan as he types,
+     * without any plaintext ever reaching the database.
+     * @param array<string, mixed> $in labour fields
+     * @return list<string> raw 32-byte indexes, de-duplicated
+     */
+    public function searchTokenIndexes(array $in): array
+    {
+        $out = [];
+        $add = static function (string $idx) use (&$out): void {
+            $out[bin2hex($idx)] = $idx;
+        };
+        foreach (['full_name', 'site', 'country'] as $field) {
+            $value = self::normalizeText((string) ($in[$field] ?? ''));
+            foreach (explode(' ', $value) as $word) {
+                $len = mb_strlen($word, 'UTF-8');
+                for ($i = 2; $i <= $len; $i++) {
+                    $add($this->indexText(
+                        mb_substr($word, 0, $i, 'UTF-8')
+                    ));
+                }
+            }
+        }
+        foreach (['passport', 'eid'] as $field) {
+            $value = self::normalizeId((string) ($in[$field] ?? ''));
+            $len = mb_strlen($value, 'UTF-8');
+            for ($i = 3; $i <= $len; $i++) {
+                $add($this->indexId(
+                    mb_substr($value, 0, $i, 'UTF-8')
+                ));
+            }
+        }
+        foreach (['contact1', 'contact2'] as $field) {
+            $digits = preg_replace(
+                '/[^0-9]/', '',
+                (string) ($in[$field] ?? '')
+            ) ?? '';
+            $len = strlen($digits);
+            for ($i = 3; $i <= $len; $i++) {
+                $add($this->indexPhone(substr($digits, 0, $i)));
+                $add($this->indexPhone('+' . substr($digits, 0, $i)));
+            }
+        }
+        return array_values($out);
+    }
+
     private static function foldDiacritics(string $value): string
     {
         static $map = [

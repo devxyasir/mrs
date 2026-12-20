@@ -693,12 +693,60 @@ function shell(pageNode) {
   globalSearch.placeholder = 'Search labour…';
   globalSearch.setAttribute('aria-label', 'Search labour');
   globalSearch.autocomplete = 'off';
+  const searchDrop = el('div', 'search-dropdown');
+  searchDrop.hidden = true;
+  let dropSeq = 0;
+  const closeDrop = () => { searchDrop.hidden = true; };
+  const runDrop = async () => {
+    const value = globalSearch.value.trim();
+    const seq = ++dropSeq;
+    if (value.length < 2) { closeDrop(); return; }
+    try {
+      const data = await api.request('labour.search',
+        { mode: 'smart', term: value });
+      if (seq !== dropSeq) return;
+      clear(searchDrop);
+      if (!data.items.length) {
+        searchDrop.appendChild(el('p', 'muted search-drop-empty',
+          'No match for "' + value + '"'));
+      }
+      for (const item of data.items.slice(0, 8)) {
+        const row = el('button', 'search-drop-item');
+        row.type = 'button';
+        row.appendChild(avatar(item.full_name));
+        const text = el('span', 'search-drop-text');
+        const name = el('strong');
+        name.appendChild(highlighted(item.full_name, value));
+        text.appendChild(name);
+        text.appendChild(el('span', 'muted',
+          [companyNameFor(item), item.passport, item.site]
+            .filter(Boolean).join(' · ')));
+        row.appendChild(text);
+        row.addEventListener('click', () => {
+          closeDrop();
+          globalSearch.value = '';
+          navigate('labour-detail', item.id);
+        });
+        searchDrop.appendChild(row);
+      }
+      searchDrop.hidden = false;
+    } catch {
+      if (seq === dropSeq) closeDrop();
+    }
+  };
+  globalSearch.addEventListener('input', debounce(runDrop, 250));
   globalSearch.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && globalSearch.value.trim()) {
+      closeDrop();
       navigate('search', encodeURIComponent(globalSearch.value.trim()));
     }
+    if (event.key === 'Escape') closeDrop();
+  });
+  globalSearch.addEventListener('blur', () => {
+    setTimeout(closeDrop, 200);
   });
   searchPill.appendChild(globalSearch);
+  searchPill.appendChild(searchDrop);
   actions.appendChild(searchPill);
   const themeBtn = el('button', 'icon-btn theme-toggle');
   themeBtn.type = 'button';
@@ -1703,6 +1751,9 @@ async function pageLabour(page) {
     results.appendChild(pager);
   };
   toolbar.appendChild(button('Filter', 'btn btn-primary', () => load(1)));
+  const liveFilter = debounce(() => load(1), 300);
+  country.addEventListener('input', liveFilter);
+  site.addEventListener('input', liveFilter);
   const filterCard = el('div', 'card filter-card');
   toolbar.style.marginBottom = '0';
   filterCard.appendChild(toolbar);
@@ -1756,6 +1807,37 @@ function labourFormFields(record = {}, companies = []) {
   return { wrap, fields };
 }
 
+// Optional document file input used on save forms, so documents
+// can be attached while saving the record itself instead of
+// only afterwards from the detail page.
+function docFileInput(accept) {
+  const input = el('input', 'input');
+  input.type = 'file';
+  input.accept = accept;
+  return input;
+}
+async function uploadFormDocuments(ownerType, ownerId, docs,
+  onStatus) {
+  const failures = [];
+  for (const doc of docs) {
+    if (!doc.input.files.length) continue;
+    try {
+      if (onStatus) onStatus('Uploading ' + doc.title + '…');
+      await api.uploadFile(ownerType, ownerId, doc.docType,
+        doc.input.files[0], doc.title, null,
+        (fraction) => {
+          if (onStatus) {
+            onStatus('Uploading ' + doc.title + '… '
+              + Math.round(fraction * 100) + '%');
+          }
+        });
+    } catch (error) {
+      failures.push(doc.title + ': ' + errorText(error));
+    }
+  }
+  return failures;
+}
+
 async function pageLabourForm(page, existingId = null) {
   loading(page);
   const companies = await loadCompanies(true);
@@ -1776,6 +1858,27 @@ async function pageLabourForm(page, existingId = null) {
   }
   const { wrap, fields } = labourFormFields(record, companies);
   card.appendChild(wrap);
+  const docInputs = [
+    { docType: 'passport', title: 'Passport',
+      input: docFileInput('.pdf,.jpg,.jpeg,.png,.webp') },
+    { docType: 'id', title: 'ID',
+      input: docFileInput('.pdf,.jpg,.jpeg,.png,.webp') },
+    { docType: 'picture', title: 'Picture',
+      input: docFileInput('.jpg,.jpeg,.png,.webp') },
+  ];
+  const docGrid = el('div', 'form-grid');
+  for (const doc of docInputs) {
+    docGrid.appendChild(field(
+      doc.title + ' document (optional, PDF or image)',
+      doc.input));
+  }
+  card.appendChild(el('h3', null, 'Documents'));
+  card.appendChild(el('p', 'muted',
+    'Attach documents now; they upload right after the record '
+    + 'is saved. You can also add more later from his profile.'));
+  card.appendChild(docGrid);
+  const saveStatus = el('p', 'upload-status');
+  card.appendChild(saveStatus);
   const submit = button(existingId ? 'Save changes' : 'Add labour',
     'btn btn-primary', async () => {
       if (!fields.company_id.value) {
@@ -1795,17 +1898,30 @@ async function pageLabourForm(page, existingId = null) {
         contact2: fields.contact2.value.trim() || null,
       };
       try {
+        let labourId = existingId;
         if (existingId) {
           await api.request('labour.update', { id: existingId, ...params });
           toast('Labour updated.');
-          navigate('labour-detail', existingId);
         } else {
           const created = await api.request('labour.create', params);
-          toast('Labour added. Now upload his documents.');
-          pendingDetailFocus = 'documents-new';
-          navigate('labour-detail', created.id);
+          labourId = created.id;
+          toast('Labour added.');
         }
+        const failures = await uploadFormDocuments(
+          'labour', labourId, docInputs,
+          (text) => { saveStatus.textContent = text; });
+        saveStatus.textContent = '';
+        if (failures.length) {
+          toast('Record saved, but document upload failed — '
+            + failures.join(' ')
+            + ' Retry from his profile Documents section.');
+        } else if (docInputs.some((d) => d.input.files.length)) {
+          toast('Documents uploaded.');
+        }
+        pendingDetailFocus = 'documents-new';
+        navigate('labour-detail', labourId);
       } catch (error) {
+        saveStatus.textContent = '';
         toast(errorText(error));
         submit.disabled = false;
       }
@@ -1852,24 +1968,40 @@ async function viewFile(file) {
     download.download = metadata.title || 'document';
     download.appendChild(icon('download'));
     download.appendChild(el('span', null, 'Download copy'));
+    const openTab = el('a', 'btn btn-sm viewer-download');
+    openTab.href = objectUrl;
+    openTab.target = '_blank';
+    openTab.rel = 'noopener';
+    openTab.appendChild(icon('eye'));
+    openTab.appendChild(el('span', null, 'Open in new tab'));
     if (metadata.mime.startsWith('image/')) {
+      toolbar.appendChild(openTab);
       toolbar.appendChild(download);
       clear(stage);
       const img = el('img', 'viewer-img');
-      img.src = objectUrl;
       img.alt = metadata.title;
+      img.addEventListener('error', () => {
+        clear(stage);
+        stage.appendChild(el('p', 'viewer-status error-text',
+          'This image could not be displayed in the page. '
+          + 'Use Open in new tab or Download copy.'));
+      });
+      img.src = objectUrl;
       stage.appendChild(img);
       return;
     }
     if (metadata.mime !== 'application/pdf') {
+      toolbar.appendChild(openTab);
       toolbar.appendChild(download);
       status.textContent = 'Preview is not available for this '
         + 'file type. Use Download copy.';
       return;
     }
-    const pdfjs = await import('./vendor/pdf.mjs');
+    toolbar.appendChild(openTab);
+    toolbar.appendChild(download);
+    const pdfjs = await import('./vendor/pdf.js');
     pdfjs.GlobalWorkerOptions.workerSrc =
-      new URL('./vendor/pdf.worker.mjs', import.meta.url).href;
+      new URL('./vendor/pdf.worker.js', import.meta.url).href;
     pdfTask = pdfjs.getDocument({
       data: await blob.arrayBuffer(),
       enableScripting: false,
@@ -1963,15 +2095,20 @@ async function viewFile(file) {
         zoomLabel.textContent = Math.round(zoom * 100) + '%';
         await renderPages();
       }));
-    toolbar.appendChild(download);
     clear(stage);
     stage.appendChild(pagesWrap);
     await renderPages();
   } catch (error) {
     if (!backdrop.isConnected) return;
-    status.textContent = 'Could not display this document. '
-      + errorText(error);
+    // Never strand the user on a raw module/network error: if
+    // the bytes downloaded, Download copy / Open in new tab in
+    // the toolbar still work even if in-page rendering failed.
+    status.textContent = objectUrl
+      ? 'In-page preview could not load. Use Open in new tab '
+        + 'or Download copy above.'
+      : 'Could not display this document. ' + errorText(error);
     status.classList.add('error-text');
+    if (!stage.contains(status)) stage.appendChild(status);
   }
 }
 
@@ -2506,6 +2643,7 @@ async function pageFinance(page) {
     results.appendChild(pager);
   };
   toolbar.appendChild(button('Search', 'btn btn-primary', () => load(1)));
+  search.addEventListener('input', debounce(() => load(1), 300));
   const filterCard = el('div', 'card filter-card');
   toolbar.style.marginBottom = '0';
   filterCard.appendChild(toolbar);
@@ -3172,78 +3310,163 @@ async function pageSearch(page) {
   await loadCompanies();
   page.appendChild(pageHead('Search'));
   page.appendChild(el('p', 'muted',
-    'Exact search only. Partial passport numbers, names and contact numbers do not match.'));
-  let modeValue = 'id';
+    'Start typing and results update word by word. Smart search '
+    + 'matches name, passport, EID, contact, site and company; '
+    + 'every word you type must match.'));
+  let modeValue = 'smart';
   const segmented = el('div', 'segmented');
   segmented.setAttribute('role', 'group');
   segmented.setAttribute('aria-label', 'Search mode');
-  for (const [value, label] of [
-    ['id', 'ID (passport / EID)'], ['name', 'Exact name'],
-    ['words', 'Name word(s)'], ['contact', 'Contact number'],
-  ]) {
-    const segBtn = el('button', null, label);
-    segBtn.type = 'button';
-    segBtn.setAttribute('aria-pressed', value === modeValue ? 'true' : 'false');
-    segBtn.addEventListener('click', () => {
-      modeValue = value;
-      for (const child of segmented.children) {
-        child.setAttribute('aria-pressed',
-          child === segBtn ? 'true' : 'false');
-      }
-    });
-    segmented.appendChild(segBtn);
-  }
   const term = textInput(routeParam ? decodeURIComponent(routeParam) : '');
   term.autocomplete = 'off';
   term.spellcheck = false;
-  const searchCard = el('div', 'card filter-card');
-  searchCard.appendChild(segmented);
-  const toolbar = el('div', 'toolbar');
-  toolbar.style.margin = '16px 0 0';
-  const termWrap = el('div', 'grow');
-  termWrap.appendChild(field('Search term', term));
-  const companyWrap = el('div', 'grow');
-  companyWrap.appendChild(companyFilterField());
-  toolbar.appendChild(companyWrap);
-  toolbar.appendChild(termWrap);
+  term.placeholder = 'Type name, passport, contact, site or company…';
   const results = el('div', 'search-results');
+  const status = el('p', 'muted search-status',
+    'Type at least 2 characters to search.');
   let searchSeq = 0;
   const runSearch = async () => {
+    const value = term.value.trim();
     const seq = ++searchSeq;
-    loading(results);
+    if (value.length < 2) {
+      clear(results);
+      status.textContent = value
+        ? 'Keep typing — at least 2 characters.'
+        : 'Type at least 2 characters to search.';
+      return;
+    }
+    status.textContent = 'Searching…';
     try {
       const data = await api.request('labour.search',
-        addCompanyFilter({ mode: modeValue, term: term.value.trim() }));
-      if (seq !== searchSeq) return;
+        addCompanyFilter({ mode: modeValue, term: value }));
+      if (seq !== searchSeq) return; // newer typing won
       clear(results);
-      if (!data.items.length) {
-        results.appendChild(el('p', 'muted', 'No exact match found.'));
-        return;
-      }
+      status.textContent = data.items.length
+        ? data.items.length + ' result(s) for "' + value + '"'
+        : 'No match for "' + value + '". Try fewer or '
+          + 'different words.';
       for (const item of data.items) {
-        const card = el('div', 'card');
-        card.appendChild(person(item.full_name,
-          [item.country, item.site, item.contact1].filter(Boolean).join(' · ')));
-        card.appendChild(companyPill(companyNameFor(item)));
-        card.appendChild(button('Open', 'btn',
+        const card = el('div', 'card search-result-card');
+        const head = el('div', 'search-result-head');
+        head.appendChild(avatar(item.full_name));
+        const titleWrap = el('div');
+        const title = el('div', 'search-result-name');
+        title.appendChild(highlighted(item.full_name, value));
+        titleWrap.appendChild(title);
+        const sub = el('div', 'muted');
+        sub.appendChild(highlighted(
+          [item.country, item.site, item.contact1]
+            .filter(Boolean).join(' · '), value));
+        titleWrap.appendChild(sub);
+        head.appendChild(titleWrap);
+        card.appendChild(head);
+        const meta = el('div', 'search-result-meta');
+        meta.appendChild(companyPill(companyNameFor(item)));
+        const passport = el('span', 'muted');
+        passport.appendChild(document.createTextNode('Passport '));
+        passport.appendChild(highlighted(item.passport, value));
+        meta.appendChild(passport);
+        if (item.eid) {
+          const eid = el('span', 'muted');
+          eid.appendChild(document.createTextNode('EID '));
+          eid.appendChild(highlighted(item.eid, value));
+          meta.appendChild(eid);
+        }
+        card.appendChild(meta);
+        card.appendChild(button('Open', 'btn btn-primary',
           () => navigate('labour-detail', item.id)));
         results.appendChild(card);
       }
     } catch (error) {
       if (seq !== searchSeq) return;
       clear(results);
+      status.textContent = '';
       results.appendChild(el('p', 'error-text', errorText(error)));
     }
   };
-  const searchBtn = button('Search', 'btn btn-primary', runSearch);
-  toolbar.appendChild(searchBtn);
-  term.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') searchBtn.click();
-  });
+  const liveSearch = debounce(runSearch, 250);
+  for (const [value, label] of [
+    ['smart', 'Smart word search'], ['id', 'ID (passport / EID)'],
+    ['name', 'Exact name'], ['words', 'Name word(s)'],
+    ['contact', 'Contact number'],
+  ]) {
+    const segBtn = el('button', null, label);
+    segBtn.type = 'button';
+    segBtn.setAttribute('aria-pressed',
+      value === modeValue ? 'true' : 'false');
+    segBtn.addEventListener('click', () => {
+      modeValue = value;
+      for (const child of segmented.children) {
+        child.setAttribute('aria-pressed',
+          child === segBtn ? 'true' : 'false');
+      }
+      runSearch();
+    });
+    segmented.appendChild(segBtn);
+  }
+  const searchCard = el('div', 'card filter-card');
+  searchCard.appendChild(segmented);
+  const toolbar = el('div', 'toolbar');
+  toolbar.style.margin = '16px 0 0';
+  const termWrap = el('div', 'grow');
+  termWrap.appendChild(field('Search', term));
+  const companyWrap = el('div', 'grow');
+  companyWrap.appendChild(companyFilterField(() => runSearch()));
+  toolbar.appendChild(companyWrap);
+  toolbar.appendChild(termWrap);
   searchCard.appendChild(toolbar);
+  searchCard.appendChild(status);
   page.appendChild(searchCard);
   page.appendChild(results);
+  term.addEventListener('input', liveSearch);
+  term.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') runSearch();
+  });
+  term.focus();
   if (term.value.trim()) runSearch();
+}
+
+// Live search helpers: debounce typing, highlight matched words
+// with <mark> built from text nodes only (no innerHTML).
+function debounce(fn, ms = 250) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+function highlighted(text, term) {
+  const wrap = el('span');
+  const value = String(text ?? '');
+  const words = term.trim().split(/\s+/).filter((w) => w.length >= 2)
+    .map((w) => w.toLowerCase());
+  if (!words.length || !value) {
+    wrap.textContent = value;
+    return wrap;
+  }
+  let rest = value;
+  while (rest) {
+    const lower = rest.toLowerCase();
+    let best = null;
+    for (const word of words) {
+      const at = lower.indexOf(word);
+      if (at >= 0 && (best === null || at < best.at)) {
+        best = { at, word };
+      }
+    }
+    if (!best) {
+      wrap.appendChild(document.createTextNode(rest));
+      break;
+    }
+    if (best.at > 0) {
+      wrap.appendChild(
+        document.createTextNode(rest.slice(0, best.at)));
+    }
+    wrap.appendChild(el('mark', 'search-mark',
+      rest.slice(best.at, best.at + best.word.length)));
+    rest = rest.slice(best.at + best.word.length);
+  }
+  return wrap;
 }
 
 // ---------------- Companies ----------------
@@ -3268,6 +3491,22 @@ function companyFormModal(company, onDone) {
   grid.appendChild(field('Trade licence no.', fields.licence_no));
   grid.appendChild(field('Address', fields.address));
   body.appendChild(grid);
+  const docInputs = [
+    { docType: 'ejari', title: 'Ejari',
+      input: docFileInput('.pdf,.jpg,.jpeg,.png,.webp') },
+    { docType: 'trade_licence', title: 'Trade licence',
+      input: docFileInput('.pdf,.jpg,.jpeg,.png,.webp') },
+  ];
+  const docGrid = el('div', 'form-grid');
+  for (const doc of docInputs) {
+    docGrid.appendChild(field(
+      doc.title + ' document (optional, PDF or image)',
+      doc.input));
+  }
+  body.appendChild(el('h3', null, 'Documents'));
+  body.appendChild(docGrid);
+  const saveStatus = el('p', 'upload-status');
+  body.appendChild(saveStatus);
   const error = el('p', 'error-text');
   body.appendChild(error);
   const actions = el('div', 'form-actions');
@@ -3301,10 +3540,22 @@ function companyFormModal(company, onDone) {
           id = created.id;
           toast('Company added.');
         }
+        const failures = await uploadFormDocuments(
+          'company', id, docInputs,
+          (text) => { saveStatus.textContent = text; });
+        saveStatus.textContent = '';
+        if (failures.length) {
+          toast('Company saved, but document upload failed — '
+            + failures.join(' ')
+            + ' Retry from the company page Documents section.');
+        } else if (docInputs.some((d) => d.input.files.length)) {
+          toast('Documents uploaded.');
+        }
         companiesCache = null;
         closeModal(backdrop);
         onDone(id);
       } catch (err) {
+        saveStatus.textContent = '';
         error.textContent = errorText(err);
         submit.disabled = false;
       }
@@ -3641,6 +3892,8 @@ async function pageUsers(page) {
 async function pageSettings(page) {
   loading(page);
   const status = await api.request('settings.export.status');
+  const backupStatus = await api.request('settings.backup.status')
+    .catch(() => null);
   clear(page);
   page.appendChild(pageHead('Settings',
     'Admin-only system settings. Database export and import '
@@ -3787,6 +4040,111 @@ async function pageSettings(page) {
   imp.appendChild(impBtn);
   imp.appendChild(report);
   page.appendChild(imp);
+
+  // ---- Weekly server backups (unencrypted, on server) ----
+  const bk = el('div', 'card');
+  bk.appendChild(cardHead('Weekly backups on server',
+    [pill(backupStatus && backupStatus.last_backup_at
+      ? 'Last: ' + backupStatus.last_backup_at : 'No backup yet',
+      backupStatus && backupStatus.last_backup_at
+        ? 'sage' : 'warn')]));
+  bk.appendChild(el('p', 'muted',
+    'Every week the system automatically saves a plain '
+    + '(unencrypted) SQL backup of the whole database in the '
+    + 'protected backups folder on the server, when you open '
+    + 'the dashboard. Last 8 backups are kept; older ones are '
+    + 'deleted automatically. The folder is blocked from '
+    + 'public download, but the files contain sensitive plain '
+    + 'data, so treat server access as sensitive. Any backup '
+    + 'restores through Import database above. Password '
+    + 'hashes, tokens and the master key are never included.'));
+  const bkAdmin = textInput('', 'password');
+  bkAdmin.autocomplete = 'current-password';
+  const bkExport = textInput('', 'password');
+  bkExport.autocomplete = 'current-password';
+  const bkGrid = el('div', 'form-grid');
+  bkGrid.appendChild(field(
+    'Your admin password (for download/delete)', bkAdmin));
+  bkGrid.appendChild(field(
+    'Export password (for download/delete)', bkExport));
+  bk.appendChild(bkGrid);
+  const bkList = el('div');
+  bk.appendChild(bkList);
+  const renderBackups = (st) => {
+    clear(bkList);
+    if (!st || !st.backups || !st.backups.length) {
+      bkList.appendChild(el('p', 'muted',
+        'No backups yet. Use Backup now, or open the '
+        + 'dashboard and one is created automatically.'));
+      return;
+    }
+    bkList.appendChild(table(
+      ['Backup file', 'Created', 'Size', ''],
+      st.backups.map((b) => {
+        const actions = el('span', 'row-actions');
+        actions.appendChild(button('Download', 'btn btn-sm',
+          async () => {
+            const data = await api.request(
+              'settings.backup.download', {
+                name: b.name,
+                admin_password: bkAdmin.value,
+                export_password: bkExport.value,
+              });
+            const blob = new Blob([data.sql],
+              { type: 'application/sql' });
+            const url = URL.createObjectURL(blob);
+            const a = el('a');
+            a.href = url;
+            a.download = data.filename || b.name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
+            toast('Backup downloaded. Keep it private.');
+          }));
+        actions.appendChild(button('Delete',
+          'btn btn-sm btn-danger', async () => {
+            const data = await api.request(
+              'settings.backup.delete', {
+                name: b.name,
+                admin_password: bkAdmin.value,
+                export_password: bkExport.value,
+              });
+            toast('Backup deleted.');
+            renderBackups(data.status);
+          }));
+        return [b.name, b.created_at,
+          Math.max(1, Math.round(b.size_bytes / 1024)) + ' KB',
+          actions];
+      })));
+  };
+  renderBackups(backupStatus);
+  const bkRow = el('div', 'toolbar');
+  bkRow.appendChild(button('Backup now', 'btn btn-primary',
+    async () => {
+      const data = await api.request('settings.backup.create');
+      toast('Backup saved on server: ' + data.created.name);
+      renderBackups(data.status);
+    }));
+  const cronOut = el('p', 'muted');
+  bkRow.appendChild(button(
+    backupStatus && backupStatus.cron_token_set
+      ? 'Regenerate cron token' : 'Generate cron token',
+    'btn', async () => {
+      const data = await api.request(
+        'settings.backup.cron_token');
+      cronOut.textContent = 'hPanel cron (weekly): php '
+        + 'app/tools/weekly-backup.php --token=' + data.token
+        + '  (shown once; generating again replaces it)';
+      toast('Cron token generated. Copy it now.');
+    }));
+  bk.appendChild(bkRow);
+  bk.appendChild(cronOut);
+  bk.appendChild(el('p', 'muted',
+    'Cron is optional: the dashboard trigger already covers '
+    + 'weeks you sign in. Add the cron command in hPanel for '
+    + 'weeks nobody signs in.'));
+  page.appendChild(bk);
 
   // ---- Export password ----
   const change = el('div', 'card');

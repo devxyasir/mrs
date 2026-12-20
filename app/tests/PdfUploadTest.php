@@ -194,3 +194,70 @@ try {
 } finally {
     @unlink($mimePath);
 }
+
+// --- Upload recovery (live 2026-12-20) ---
+// A failed/incomplete upload must never block later uploads from
+// the same session, and a retried chunk must be idempotent.
+$persistSvc = new \Mrs\Domain\FileService(
+    $db, $kms, $fields, new \Mrs\Crypto\FileCipher($kms), $audit, $labourSvc,
+    $fakeImages, $fakeScanner, $fakePdf,
+    $base . '/storage', $base . '/tmp', $base . '/quarantine', true
+);
+$recoveryLabourId = $labourSvc->create([
+    'full_name' => 'Recovery Person', 'country' => 'PK',
+    'passport' => 'RC1234567', 'eid' => null, 'site' => 'Site 1',
+    'contact1' => '+971500000099', 'contact2' => null,
+    'company_id' => $seedCompanyId,
+], 1, '127.0.0.1');
+$smallPdf = $wrap('1 0 obj<</Type /Page>>endobj');
+$half = intdiv(strlen($smallPdf), 2);
+$firstTry = $persistSvc->beginUpload(
+    1, 'admin', 'sess-recovery', 'labour', $recoveryLabourId, 'passport',
+    strlen($smallPdf), 'passport.pdf', null, '127.0.0.1', 'Passport'
+);
+$persistSvc->uploadChunk(
+    $firstTry, 0, substr($smallPdf, 0, $half), 'sess-recovery'
+);
+// Simulate failure: client abandons firstTry, starts again.
+$secondTry = $persistSvc->beginUpload(
+    1, 'admin', 'sess-recovery', 'labour', $recoveryLabourId, 'passport',
+    strlen($smallPdf), 'passport.pdf', null, '127.0.0.1', 'Passport'
+);
+check('new upload supersedes incomplete same-session upload',
+    $secondTry !== $firstTry
+    && !is_file($base . '/tmp/up-' . $firstTry . '.json'));
+$persistSvc->uploadChunk(
+    $secondTry, 0, substr($smallPdf, 0, $half), 'sess-recovery'
+);
+// Lost response: identical chunk retried.
+$persistSvc->uploadChunk(
+    $secondTry, 0, substr($smallPdf, 0, $half), 'sess-recovery'
+);
+check('duplicate last chunk is idempotent', true);
+try {
+    $persistSvc->uploadChunk(
+        $secondTry, 0, str_repeat('x', $half), 'sess-recovery'
+    );
+    check('different payload for old chunk rejected', false);
+} catch (Throwable) {
+    check('different payload for old chunk rejected', true);
+}
+$persistSvc->uploadChunk(
+    $secondTry, 1, substr($smallPdf, $half), 'sess-recovery'
+);
+$recovered = $persistSvc->endUpload(
+    $secondTry, 'sess-recovery', '127.0.0.1'
+);
+check('upload completes after recovery',
+    ($recovered['mime'] ?? '') === 'application/pdf');
+// Explicit abort clears state; wrong session cannot abort.
+$abortTry = $persistSvc->beginUpload(
+    1, 'admin', 'sess-recovery', 'labour', $recoveryLabourId, 'id',
+    strlen($smallPdf), 'id.pdf', null, '127.0.0.1', 'ID'
+);
+$persistSvc->abortUploadForSession($abortTry, 'other-session');
+check('abort from other session ignored',
+    is_file($base . '/tmp/up-' . $abortTry . '.json'));
+$persistSvc->abortUploadForSession($abortTry, 'sess-recovery');
+check('abort clears upload state',
+    !is_file($base . '/tmp/up-' . $abortTry . '.json'));

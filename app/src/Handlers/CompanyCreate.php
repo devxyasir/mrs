@@ -16,8 +16,9 @@ final class CompanyCreate
     {
         Rbac::assert($ctx->role(), self::ACTION);
         $in = Schema::make([
-            'name' => ['type' => 'name'],
-            'owner_name' => ['type' => 'name'],
+            'name' => ['type' => 'string', 'min' => 2, 'max' => 100],
+            'owner_name' => ['type' => 'name', 'nullable' => true,
+                        'optional' => true],
             'phone' => ['type' => 'string', 'min' => 3, 'max' => 30,
                         'nullable' => true, 'optional' => true],
             'address' => ['type' => 'string', 'min' => 3, 'max' => 200,
@@ -29,7 +30,7 @@ final class CompanyCreate
         ])->validate($raw);
         $id = $ctx->services->company->create([
             'name' => $in['name'],
-            'owner_name' => $in['owner_name'],
+            'owner_name' => $in['owner_name'] ?? '',
             'phone' => $in['phone'] ?? null,
             'address' => $in['address'] ?? null,
             'licence_no' => $in['licence_no'] ?? null,

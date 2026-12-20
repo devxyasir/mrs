@@ -105,6 +105,14 @@ CREATE TABLE labour_name_tokens (
   FOREIGN KEY (labour_id) REFERENCES labour(id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE labour_search_tokens (
+  labour_id BIGINT UNSIGNED NOT NULL,
+  token_idx BINARY(32) NOT NULL,
+  PRIMARY KEY (labour_id, token_idx),
+  INDEX idx_search_token (token_idx),
+  FOREIGN KEY (labour_id) REFERENCES labour(id)
+) ENGINE=InnoDB;
+
 CREATE TABLE payments (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   public_id BINARY(16) NOT NULL UNIQUE,

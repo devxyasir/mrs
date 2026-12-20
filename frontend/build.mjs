@@ -24,15 +24,19 @@ rmSync(join(out, 'js', 'styles'), { recursive: true, force: true });
 rmSync(join(out, 'js', 'components'), { recursive: true, force: true });
 rmSync(join(out, 'js', 'pages'), { recursive: true, force: true });
 
-// Vendor: Alpine CSP build, Chart.js, PDF.js (+ worker)
+// Vendor: Alpine CSP build, Chart.js, PDF.js (+ worker).
+// PDF.js ships as .mjs but MUST be emitted as .js: shared hosts
+// (Hostinger/LiteSpeed) serve .mjs as text/plain, and browsers
+// refuse to execute a module with a non-JavaScript MIME type
+// (live failure 2026-12-20: document viewer could not load).
 cpSync(join(here, 'node_modules/@alpinejs/csp/dist/module.esm.min.js'),
   join(vendor, 'alpine-csp.esm.js'));
 cpSync(join(here, 'node_modules/chart.js/dist/chart.umd.min.js'),
   join(vendor, 'chart.umd.min.js'));
 cpSync(join(here, 'node_modules/pdfjs-dist/build/pdf.min.mjs'),
-  join(vendor, 'pdf.mjs'));
+  join(vendor, 'pdf.js'));
 cpSync(join(here, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'),
-  join(vendor, 'pdf.worker.mjs'));
+  join(vendor, 'pdf.worker.js'));
 
 // Inter font (latin, 400/600/700) self-hosted
 const fontCss = [];
@@ -89,7 +93,7 @@ const assetFiles = listFiles(out);
 const isFont = (path) => relative(out, path).startsWith('fonts/');
 const order = [
   'js/vendor/alpine-csp.esm.js', 'js/vendor/chart.umd.min.js',
-  'js/vendor/pdf.mjs', 'js/vendor/pdf.worker.mjs',
+  'js/vendor/pdf.js', 'js/vendor/pdf.worker.js',
   'js/crypto/session.js', 'js/config.js', 'js/net/api.js',
   'js/main.js', 'app.css',
 ];

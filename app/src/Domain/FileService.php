@@ -156,21 +156,39 @@ final class FileService
         if ($declaredSize > $max) {
             throw new DomainException('E_UPLOAD_TOO_LARGE');
         }
-        foreach ($this->uploads as $state) {
-            if ($state['session'] === $sessionKey) {
-                throw new DomainException('E_UPLOAD_BUSY'); // one at a time
+        // One upload at a time per session, but a NEW begin from
+        // the same session supersedes any incomplete earlier
+        // attempt. Previously a single failed chunk (network,
+        // server error, closed tab) left persistent state that
+        // blocked every later upload with E_UPLOAD_BUSY for up
+        // to two hours on shared hosting (live report
+        // 2026-12-20: PDF upload while saving a record failed,
+        // then no document could be uploaded at all).
+        foreach (array_keys($this->uploads) as $otherId) {
+            if (($this->uploads[$otherId]['session'] ?? null)
+                === $sessionKey) {
+                $this->abortUpload((string) $otherId);
             }
         }
         if ($this->persistentUploads) {
             foreach (glob($this->tmpDir . '/up-*.json') ?: [] as $file) {
                 $other = json_decode((string) @file_get_contents($file), true);
-                if (is_array($other)
-                    && hash_equals(
-                        (string) ($other['session_hash'] ?? ''),
-                        hash('sha256', $sessionKey)
-                    )
-                    && (int) ($other['started'] ?? 0) > time() - 7200) {
-                    throw new DomainException('E_UPLOAD_BUSY');
+                if (!is_array($other)) {
+                    continue;
+                }
+                $sameSession = hash_equals(
+                    (string) ($other['session_hash'] ?? ''),
+                    hash('sha256', $sessionKey)
+                );
+                $stale = (int) ($other['started'] ?? 0)
+                    <= time() - 7200;
+                if ($sameSession || $stale) {
+                    $otherId = substr(basename($file), 3, -5);
+                    if (PublicId::isValidHex($otherId)) {
+                        $this->abortUpload($otherId);
+                    } else {
+                        @unlink($file);
+                    }
                 }
             }
         }
@@ -252,8 +270,24 @@ final class FileService
     ): void {
         $state = $this->loadUploadState($uploadIdHex);
         if ($state === null || !$this->sessionMatches($state, $sessionKey)
-            || $index !== $state['next_index']
             || strlen($data) > 65536) {
+            throw new DomainException('E_UPLOAD_INCOMPLETE');
+        }
+        // Idempotent retry: if the previous chunk was stored but
+        // its response was lost (network/server hiccup), the
+        // client retries the same index. Accept an identical
+        // repeat of the last chunk instead of failing the whole
+        // upload; a different payload for an old index is an
+        // error, never silently appended.
+        if ($index === (int) $state['next_index'] - 1
+            && isset($state['last_chunk_hash'])
+            && hash_equals(
+                (string) $state['last_chunk_hash'],
+                hash('sha256', $data)
+            )) {
+            return;
+        }
+        if ($index !== (int) $state['next_index']) {
             throw new DomainException('E_UPLOAD_INCOMPLETE');
         }
         $received = $state['received'] + strlen($data);
@@ -268,6 +302,8 @@ final class FileService
         }
         $this->uploads[$uploadIdHex]['received'] = $received;
         $this->uploads[$uploadIdHex]['next_index'] = $index + 1;
+        $this->uploads[$uploadIdHex]['last_chunk_hash'] =
+            hash('sha256', $data);
         $this->saveUploadState($uploadIdHex);
     }
 
@@ -279,6 +315,19 @@ final class FileService
             unset($this->uploads[$uploadIdHex]);
         }
         @unlink($this->tmpDir . '/up-' . $uploadIdHex . '.json');
+    }
+
+    /** Abort only if the upload belongs to this session. */
+    public function abortUploadForSession(
+        string $uploadIdHex,
+        string $sessionKey
+    ): void {
+        $state = $this->loadUploadState($uploadIdHex);
+        if ($state === null
+            || !$this->sessionMatches($state, $sessionKey)) {
+            return; // already gone or not ours: nothing to do
+        }
+        $this->abortUpload($uploadIdHex);
     }
 
     /**

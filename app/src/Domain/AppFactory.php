@@ -89,6 +89,12 @@ final class AppFactory
             new ImportService(
                 $db, $kms, $fields, $index, $passwords, $audit,
                 $export, (string) $config['storage_dir']
+            ),
+            new BackupService(
+                $db, $export, $audit,
+                (string) ($config['backup_dir']
+                    ?? dirname((string) $config['storage_dir'])
+                        . '/backups')
             )
         );
         $dispatcher = new Dispatcher();
@@ -103,6 +109,7 @@ final class AppFactory
             new \Mrs\Handlers\LabourDelete(),
             new \Mrs\Handlers\FileUploadBegin(),
             new \Mrs\Handlers\FileUploadEnd(),
+            new \Mrs\Handlers\FileUploadAbort(),
             new \Mrs\Handlers\FileList(),
             new \Mrs\Handlers\FileDownload(),
             new \Mrs\Handlers\FileDelete(),
@@ -131,6 +138,11 @@ final class AppFactory
             new \Mrs\Handlers\SettingsExportPassword(),
             new \Mrs\Handlers\SettingsExportSql(),
             new \Mrs\Handlers\SettingsImportSql(),
+            new \Mrs\Handlers\SettingsBackupStatus(),
+            new \Mrs\Handlers\SettingsBackupCreate(),
+            new \Mrs\Handlers\SettingsBackupDownload(),
+            new \Mrs\Handlers\SettingsBackupDelete(),
+            new \Mrs\Handlers\SettingsBackupCronToken(),
         ] as $handler) {
             $dispatcher->register($handler::ACTION, [$handler, 'handle']);
         }

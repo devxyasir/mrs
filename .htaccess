@@ -6,6 +6,13 @@
 # and this file is unused.
 
 Options -Indexes
+
+# Some shared hosts map .mjs to text/plain, which browsers
+# refuse to execute as a module. Force a JavaScript MIME
+# type for module/worker scripts (PDF.js viewer).
+<IfModule mod_mime.c>
+    AddType text/javascript .js .mjs
+</IfModule>
 DirectoryIndex index.php
 
 RewriteEngine On

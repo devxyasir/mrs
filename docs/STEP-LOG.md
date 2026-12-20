@@ -776,3 +776,42 @@ headless Chromium seeded stub API: overflow check on all 8 pages
 at 320/360/390/430/640/768/820/900/1024/1280/1440, zero console
 errors; screenshots header-360/768/1024/1440.png. 493 PHP tests,
 JS crypto + UI lint, checker, manifest, frontend build green.
+
+## Step 26 - Document upload/view fix + weekly plain backups + live word search (2026-12-20)
+Yasir reported PDF viewer error "Failed to fetch dynamically imported
+module .../pdf.<hash>.mjs", unable to upload PDF while saving a
+record, unable to view PDF/image documents. Root causes verified:
+(1) Hostinger serves .mjs as text/plain, browser refuses the ES
+module; (2) a failed/abandoned chunked upload left session state
+that blocked every later upload (E_UPLOAD_BUSY) up to 2 hours, no
+abort, chunk retry after lost response rejected; (3) labour/company
+save forms had no document inputs; (4) company name validation
+rejected digits and owner_name was required while UI sends null.
+Fixes: PDF.js emitted as pdf.js/pdf.worker.js (hashed), .htaccess
+AddType for .js/.mjs, viewer Open-in-new-tab + Download fallback,
+friendly error; file.upload.abort action, new upload supersedes
+incomplete one, idempotent duplicate chunk, client retry + abort on
+failure; Passport/ID/Picture inputs on labour form and Ejari/Trade
+licence on company form uploading right after save; company
+validation fixed.
+Weekly plain backups (Yasir request, unencrypted): decrypted-v1 SQL
+in backups/ (deny-all .htaccess, 0600, keep last 8), auto on admin
+dashboard load when >7 days, Settings Backup now/list/download/
+delete gated by admin+export passwords, optional hPanel cron via
+app/tools/weekly-backup.php with secret token (hash only stored),
+audit logged, no password hashes/tokens/master key inside.
+Live word-by-word search (Yasir request): smart mode default,
+results update as he types (debounced), each typed word must
+prefix-match name/site/country/passport/EID/contact/company via
+new labour_search_tokens blind prefix indexes (auto-upgrade +
+lazy backfill, no plaintext), topbar live dropdown, finance/labour
+filters live, highlight + count + empty state, race-safe.
+Verified: 529 PHP tests, checker OK (124 files), frontend build
+ff22e431a232, zero .mjs assets; seeded MariaDB E2E in Chromium
+14/14 pass (install, company+Ejari in form, Ejari PDF view,
+labour+passport/picture in form, passport PDF 2 canvases, picture
+view, live search word/passport/empty, topbar dropdown, payment
+proof, weekly backup auto + manual). Screenshots:
+document-pdf-viewer.png, document-image-viewer.png,
+live-word-search.png, topbar-live-search.png,
+settings-weekly-backups.png.

@@ -836,6 +836,11 @@ final class ImportService
                   'labour', 'company'] as $table) {
             $this->db->exec(sprintf('DELETE FROM `%s`', $table));
         }
+        try {
+            $this->db->exec('DELETE FROM labour_search_tokens');
+        } catch (\Throwable) {
+            // table arrives via SchemaUpgrade; backfill rebuilds
+        }
     }
 
     /**
